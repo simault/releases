@@ -22,8 +22,9 @@ services:
     cap_drop:
       - ALL
     tmpfs:
-      - /tmp:size=64m,noexec,nosuid
-      - /app/logs:size=64m,noexec,nosuid,mode=0770
+      # JNA extracts libmongocrypt into /tmp and dlopen()s it; Docker tmpfs defaults to noexec unless exec is set.
+      - /tmp:size=64m,exec,nosuid,nodev
+      - /app/logs:size=64m,noexec,nosuid,nodev,mode=0770
     ports:
       - "${SIMAULT_BIND_HOST:-127.0.0.1}:8080:8080"
       - "127.0.0.1:9090:9090"
