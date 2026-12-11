@@ -236,6 +236,10 @@ wait_for_ready() {
 }
 
 if [[ "${MODE}" == "docker" ]]; then
+  if ! docker info >/dev/null 2>&1; then
+    echo "error: Docker daemon is not running (start Docker Desktop / OrbStack / Colima, or use --portable with Java 21)." >&2
+    exit 1
+  fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
     echo "Starting local MongoDB 8.0 replica set..."
     compose_cmd --profile local-mongo up -d mongodb

@@ -74,7 +74,7 @@ services:
       simault:
         condition: service_healthy
     healthcheck:
-      test: ["/simault-admin-ui", "-healthcheck"]
+      test: ["CMD", "/simault-admin-ui", "-healthcheck"]
       interval: 10s
       timeout: 3s
       retries: 6
