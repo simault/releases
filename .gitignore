@@ -1,0 +1,8 @@
+# Generated locally by quickstart.sh — never commit
+.secrets/
+.env
+quickstart/.secrets/
+quickstart/.env
+*.pem
+master-key.txt
+.DS_Store

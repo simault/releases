@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# Simault Trusted Beta Quickstart Launcher
+#
+# Launches Simault with full production security intact (VAULT_ENVIRONMENT=production,
+# strict 96-byte 0600 local master key, 32-byte admin + HMAC audit signing keys,
+# required X25519/ECDH-P256 token binding, default-deny ABAC, isolated port 9090).
+#
+# Modes:
+#   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas M0 / external RS
+#   ./quickstart.sh --local-mongo                       Docker + ephemeral local MongoDB 8.0 RS
+#   ./quickstart.sh --portable --mongodb-uri "..."      No-Docker portable bundle (Java 21 + Go bins)
+#   ./quickstart.sh --down                              Stop running quickstart stack
+#   ./quickstart.sh --reset                             Stop stack and remove generated local state
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SECRETS_DIR="${SCRIPT_DIR}/.secrets"
+ENV_FILE="${SCRIPT_DIR}/.env"
+PID_DIR="${SECRETS_DIR}/pids"
+
+MODE="docker"
+LOCAL_MONGO="false"
+MONGODB_URI=""
+ACTION="up"
+SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0-beta.1}"
+
+usage() {
+  cat <<'EOF'
+Simault Beta Quickstart (Full Production Security)
+
+Usage:
+  ./quickstart.sh --mongodb-uri "<mongodb+srv://...>"  Start with MongoDB Atlas M0 (or any replica set)
+  ./quickstart.sh --local-mongo                        Start with an offline local MongoDB 8.0 replica set
+  ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without Docker using local simault.jar + Go binaries
+  ./quickstart.sh --down                               Stop the running quickstart services
+  ./quickstart.sh --reset                              Stop services and wipe ./.secrets, ./.env, and local DB volume
+
+Options:
+  --version <ver>     Release tag to run (default: 0.1.0-beta.1, or env SIMAULT_VERSION)
+  -h, --help          Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mongodb-uri)
+      [[ $# -ge 2 ]] || { echo "error: --mongodb-uri requires a value" >&2; exit 2; }
+      MONGODB_URI="$2"
+      shift 2
+      ;;
+    --local-mongo)
+      LOCAL_MONGO="true"
+      shift
+      ;;
+    --portable)
+      MODE="portable"
+      shift
+      ;;
+    --version)
+      [[ $# -ge 2 ]] || { echo "error: --version requires a value" >&2; exit 2; }
+      SIMAULT_VERSION="$2"
+      shift 2
+      ;;
+    --down)
+      ACTION="down"
+      shift
+      ;;
+    --reset)
+      ACTION="reset"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+compose_cmd() {
+  if docker compose version >/dev/null 2>&1; then
+    docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  elif command -v docker-compose >/dev/null 2>&1; then
+    docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  else
+    echo "error: Docker Compose is required for Docker mode (or use --portable with Java 21)." >&2
+    exit 1
+  fi
+}
+
+stop_portable() {
+  if [[ -d "${PID_DIR}" ]]; then
+    for pidfile in "${PID_DIR}"/*.pid; do
+      [[ -f "${pidfile}" ]] || continue
+      pid="$(cat "${pidfile}")"
+      if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+        kill "${pid}" 2>/dev/null || true
+      fi
+      rm -f "${pidfile}"
+    done
+  fi
+}
+
+if [[ "${ACTION}" == "down" ]]; then
+  stop_portable
+  if [[ -f "${ENV_FILE}" ]] && command -v docker >/dev/null 2>&1; then
+    compose_cmd --profile local-mongo down || true
+  fi
+  echo "Simault quickstart stopped."
+  exit 0
+fi
+
+if [[ "${ACTION}" == "reset" ]]; then
+  stop_portable
+  if [[ -f "${ENV_FILE}" ]] && command -v docker >/dev/null 2>&1; then
+    compose_cmd --profile local-mongo down -v || true
+  fi
+  rm -rf "${SECRETS_DIR}" "${ENV_FILE}"
+  echo "Simault quickstart stopped and local state removed."
+  exit 0
+fi
+
+# Validate MongoDB selection
+if [[ "${LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
+  echo "error: --local-mongo uses Docker. For --portable, pass --mongodb-uri \"mongodb+srv://...\"." >&2
+  exit 2
+fi
+
+if [[ "${LOCAL_MONGO}" == "true" ]]; then
+  MONGODB_URI="mongodb://mongodb:27017/?replicaSet=rs0"
+elif [[ -z "${MONGODB_URI}" ]]; then
+  if [[ -f "${ENV_FILE}" ]]; then
+    # Reuse previously configured URI from .env
+    MONGODB_URI="$(grep -E '^VAULT_MONGODB_URI=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+  fi
+  if [[ -z "${MONGODB_URI}" ]]; then
+    echo "error: pass --mongodb-uri \"mongodb+srv://...\" (Atlas M0 / replica set) or --local-mongo." >&2
+    echo "Run './quickstart.sh --help' for examples." >&2
+    exit 2
+  fi
+fi
+
+# Validate URI scheme & tune Atlas M0 pool size if omitted
+if [[ "${MONGODB_URI}" != mongodb://* && "${MONGODB_URI}" != mongodb+srv://* ]]; then
+  echo "error: --mongodb-uri must start with mongodb:// or mongodb+srv://" >&2
+  exit 2
+fi
+
+if [[ "${MONGODB_URI}" == mongodb+srv://* && "${MONGODB_URI}" != *maxPoolSize=* ]]; then
+  if [[ "${MONGODB_URI}" == *\?* ]]; then
+    MONGODB_URI="${MONGODB_URI}&maxPoolSize=20"
+  else
+    MONGODB_URI="${MONGODB_URI}?retryWrites=true&w=majority&maxPoolSize=20"
+  fi
+  echo "Note: appended maxPoolSize=20 to Atlas SRV URI to stay well under Atlas M0 connection limits."
+fi
+
+# Prepare secrets directory with strict permissions (never committed)
+umask 077
+mkdir -p "${SECRETS_DIR}" "${PID_DIR}"
+chmod 700 "${SECRETS_DIR}"
+
+MASTER_KEY_FILE="${SECRETS_DIR}/master-key.txt"
+if [[ ! -f "${MASTER_KEY_FILE}" ]]; then
+  echo "Generating fresh 96-byte local master key (${MASTER_KEY_FILE})..."
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -out "${MASTER_KEY_FILE}" 96
+  else
+    head -c 96 /dev/urandom > "${MASTER_KEY_FILE}"
+  fi
+fi
+
+# Keep strict mode permissions (0600 or 0400) compatible with non-root container UID
+HOST_UID="$(id -u)"
+if [[ "${HOST_UID}" == "0" ]]; then
+  chown 10001:0 "${MASTER_KEY_FILE}"
+  chmod 0400 "${MASTER_KEY_FILE}"
+  CONTAINER_USER="10001:0"
+else
+  chmod 0600 "${MASTER_KEY_FILE}"
+  CONTAINER_USER="${HOST_UID}:0"
+fi
+
+rand_hex32() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+# Preserve existing generated keys across restarts if present
+EXISTING_ADMIN_KEY=""
+EXISTING_AUDIT_KEY=""
+if [[ -f "${ENV_FILE}" ]]; then
+  EXISTING_ADMIN_KEY="$(grep -E '^VAULT_ADMIN_API_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+  EXISTING_AUDIT_KEY="$(grep -E '^VAULT_AUDIT_SIGNING_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+fi
+
+ADMIN_KEY="${VAULT_ADMIN_API_KEY:-${EXISTING_ADMIN_KEY:-$(rand_hex32)}}"
+AUDIT_KEY="${VAULT_AUDIT_SIGNING_KEY:-${EXISTING_AUDIT_KEY:-$(rand_hex32)}}"
+
+cat > "${ENV_FILE}" <<EOF
+# Generated locally by quickstart.sh — never commit this file.
+SIMAULT_VERSION=${SIMAULT_VERSION}
+SIMAULT_CONTAINER_USER=${CONTAINER_USER}
+SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST:-127.0.0.1}
+VAULT_MONGODB_URI=${MONGODB_URI}
+VAULT_MONGODB_DATABASE=${VAULT_MONGODB_DATABASE:-encryption_vault}
+VAULT_ADMIN_API_KEY=${ADMIN_KEY}
+VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}
+VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:8080}
+VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}
+VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}
+VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}
+EOF
+chmod 0600 "${ENV_FILE}"
+
+wait_for_ready() {
+  local url="$1"
+  local label="$2"
+  local attempts="$3"
+  for _ in $(seq 1 "${attempts}"); do
+    if curl -fsS "${url}" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "error: ${label} did not become ready at ${url}" >&2
+  return 1
+}
+
+if [[ "${MODE}" == "docker" ]]; then
+  if [[ "${LOCAL_MONGO}" == "true" ]]; then
+    echo "Starting local MongoDB 8.0 replica set..."
+    compose_cmd --profile local-mongo up -d mongodb
+    echo "Waiting for MongoDB replica set rs0 to initialize..."
+    for _ in $(seq 1 30); do
+      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "rs.hello().isWritablePrimary" 2>/dev/null | grep -q "true"; then
+        break
+      fi
+      sleep 1
+    done
+  fi
+  echo "Starting Simault (${SIMAULT_VERSION}) and Admin UI in production security mode..."
+  compose_cmd up -d simault admin-ui
+  if ! wait_for_ready "http://127.0.0.1:9090/actuator/health/readiness" "Simault" 60; then
+    echo "--- Recent Simault logs ---" >&2
+    compose_cmd logs --tail 60 simault >&2 || true
+    echo "" >&2
+    echo "Hint for MongoDB Atlas M0: ensure your database user has readWrite on BOTH 'encryption' and 'encryption_vault' (or readWriteAnyDatabase) and your IP is in Atlas Network Access." >&2
+    exit 1
+  fi
+  wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 30
+else
+  # Portable mode: run simault.jar (Java 21) + bin/simault-admin-ui directly
+  command -v java >/dev/null 2>&1 || { echo "error: Java 21 is required for --portable mode." >&2; exit 1; }
+  JAR_PATH="${SCRIPT_DIR}/simault.jar"
+  ADMIN_UI_BIN="${SCRIPT_DIR}/bin/simault-admin-ui"
+  [[ -f "${JAR_PATH}" ]] || { echo "error: ${JAR_PATH} not found. Run from an extracted portable release bundle." >&2; exit 1; }
+  [[ -x "${ADMIN_UI_BIN}" ]] || { echo "error: ${ADMIN_UI_BIN} not found or not executable." >&2; exit 1; }
+
+  stop_portable
+  mkdir -p "${SECRETS_DIR}/logs"
+
+  echo "Starting Simault (portable Java 21) in production security mode..."
+  (
+    set -a
+    # shellcheck source=/dev/null
+    source "${ENV_FILE}"
+    set +a
+    export VAULT_ENVIRONMENT=production
+    export VAULT_SECURITY_KMS_PROVIDER=local
+    export VAULT_SECURITY_KEY_CUSTODY=platform-secret
+    export VAULT_SECURITY_MASTER_KEY_PATH="${MASTER_KEY_FILE}"
+    export VAULT_SECURITY_MASTER_KEY_CHECKS=strict
+    export MANAGEMENT_SERVER_PORT=9090
+    export MANAGEMENT_SERVER_ADDRESS=127.0.0.1
+    export SERVER_ADDRESS="${SIMAULT_BIND_HOST:-127.0.0.1}"
+    export SIMAULT_LOG_DIR="${SECRETS_DIR}/logs"
+    nohup java -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError \
+      -jar "${JAR_PATH}" > "${SECRETS_DIR}/logs/simault-stdout.log" 2>&1 &
+    echo $! > "${PID_DIR}/simault.pid"
+  )
+
+  if ! wait_for_ready "http://127.0.0.1:9090/actuator/health/readiness" "Simault" 60; then
+    tail -n 60 "${SECRETS_DIR}/logs/simault-stdout.log" >&2 || true
+    exit 1
+  fi
+
+  echo "Starting Admin UI (portable static Go binary)..."
+  (
+    export PORT=3000
+    export HOSTNAME="${SIMAULT_BIND_HOST:-127.0.0.1}"
+    export SIMAULT_BACKEND_URL="http://127.0.0.1:8080"
+    nohup "${ADMIN_UI_BIN}" > "${SECRETS_DIR}/logs/admin-ui.log" 2>&1 &
+    echo $! > "${PID_DIR}/admin-ui.pid"
+  )
+  wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 20
+fi
+
+cat <<EOF
+
+====================================================================
+Simault Beta is UP (VAULT_ENVIRONMENT=production, CSFLE active)
+====================================================================
+  API URL:          http://127.0.0.1:8080
+  Admin UI:         http://127.0.0.1:3000
+  Management Port:  http://127.0.0.1:9090/actuator/health (isolated)
+  Master Key:       ${MASTER_KEY_FILE} (96 bytes, strict mode)
+  Admin API Key:    stored in ${ENV_FILE} (VAULT_ADMIN_API_KEY)
+
+Next steps:
+  1. Run the 60-second end-to-end security verification:
+       ./verify-quickstart.sh
+  2. Open the Admin UI at http://127.0.0.1:3000 and sign in with
+     VAULT_ADMIN_API_KEY from ${ENV_FILE}.
+  3. To stop cleanly:
+       ./quickstart.sh --down
+====================================================================
+EOF

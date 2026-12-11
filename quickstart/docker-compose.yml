@@ -1,0 +1,125 @@
+# Hardened Simault Quickstart Stack (Production Security Profile)
+#
+# Usage (recommended):
+#   ./quickstart.sh --mongodb-uri "mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/?retryWrites=true&w=majority&maxPoolSize=20"
+#   ./quickstart.sh --local-mongo
+#
+# Security defaults enforced:
+#   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
+#   - VAULT_SECURITY_KEY_CUSTODY=platform-secret (96-byte 0600 master key mounted read-only)
+#   - VAULT_AUTH_TOKEN_BINDING=required (X25519 / ECDH-P256 bound st2. tokens + E2E AES-256-GCM secrets)
+#   - VAULT_POLICY_DEFAULT_ALLOW=false (default-deny ABAC)
+#   - MANAGEMENT_SERVER_PORT=9090 bound strictly to 127.0.0.1
+#   - Read-only root filesystems, cap_drop: ALL, no-new-privileges, non-root UID
+
+services:
+  simault:
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.1}}
+    user: "${SIMAULT_CONTAINER_USER:-10001:0}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+      - /app/logs:size=64m,noexec,nosuid,mode=0770
+    ports:
+      - "${SIMAULT_BIND_HOST:-127.0.0.1}:8080:8080"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./.secrets/master-key.txt:/etc/simault/master-key:ro
+    environment:
+      VAULT_ENVIRONMENT: production
+      VAULT_SECURITY_KMS_PROVIDER: local
+      VAULT_SECURITY_KEY_CUSTODY: platform-secret
+      VAULT_SECURITY_MASTER_KEY_PATH: /etc/simault/master-key
+      VAULT_SECURITY_MASTER_KEY_CHECKS: strict
+      VAULT_MONGODB_URI: ${VAULT_MONGODB_URI:?Set VAULT_MONGODB_URI via ./quickstart.sh}
+      VAULT_MONGODB_DATABASE: ${VAULT_MONGODB_DATABASE:-encryption_vault}
+      VAULT_ADMIN_API_KEY: ${VAULT_ADMIN_API_KEY:?Set VAULT_ADMIN_API_KEY via ./quickstart.sh}
+      VAULT_AUDIT_SIGNING_KEY: ${VAULT_AUDIT_SIGNING_KEY:?Set VAULT_AUDIT_SIGNING_KEY via ./quickstart.sh}
+      VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:8080}
+      VAULT_AUTH_TOKEN_BINDING: ${VAULT_AUTH_TOKEN_BINDING:-required}
+      VAULT_POLICY_DEFAULT_ALLOW: ${VAULT_POLICY_DEFAULT_ALLOW:-false}
+      VAULT_MCP_ENABLED: ${VAULT_MCP_ENABLED:-false}
+      MANAGEMENT_SERVER_PORT: "9090"
+      SIMAULT_LOG_DIR: /app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9090/actuator/health/readiness >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - simault-net
+
+  admin-ui:
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.1}}
+    user: "10001:0"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "${SIMAULT_BIND_HOST:-127.0.0.1}:3000:3000"
+    environment:
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      SIMAULT_BACKEND_URL: http://simault:8080
+      SIMAULT_MULTI_TENANT: ${SIMAULT_MULTI_TENANT:-false}
+    depends_on:
+      simault:
+        condition: service_healthy
+    healthcheck:
+      test: ["/simault-admin-ui", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - simault-net
+
+  # Optional offline single-node MongoDB 8.0 replica set (enabled only with `--local-mongo`)
+  mongodb:
+    image: mongo:8.0
+    profiles: ["local-mongo"]
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    volumes:
+      - simault-mongo-data:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "--quiet",
+          "--eval",
+          "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}).ok }"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - simault-net
+
+volumes:
+  simault-mongo-data:
+
+networks:
+  simault-net:
+    driver: bridge
