@@ -122,6 +122,82 @@ load_config_file() {
   done < "${file}"
 }
 
+# Safely read a single KEY's value from an env/config file without shell evaluation.
+read_env_key() {
+  local file="$1"
+  local target="$2"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*# || "${line}" =~ ^[[:space:]]*$ ]] && continue
+    [[ "${line}" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    if [[ "${key}" == "${target}" ]]; then
+      if [[ "${val}" == \"*\" && "${val}" == *\" && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "${val}" == \'*\' && "${val}" == *\' && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+      printf '%s' "${val}"
+      return 0
+    fi
+  done < "${file}"
+  return 0
+}
+
+# Safely load and export KEY=VALUE pairs from .env without shell evaluation
+# (prevents & backgrounding or $(...) / backtick execution in URIs or secrets).
+load_env_file() {
+  local file="$1"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*# || "${line}" =~ ^[[:space:]]*$ ]] && continue
+    [[ "${line}" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    if [[ ! "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      continue
+    fi
+    if [[ "${val}" == \"*\" && "${val}" == *\" && ${#val} -ge 2 ]]; then
+      val="${val:1:${#val}-2}"
+    elif [[ "${val}" == \'*\' && "${val}" == *\' && ${#val} -ge 2 ]]; then
+      val="${val:1:${#val}-2}"
+    fi
+    export "${key}=${val}"
+  done < "${file}"
+}
+
+validate_no_newlines() {
+  local name="$1"
+  local val="$2"
+  if [[ "${val}" == *$'\n'* || "${val}" == *$'\r'* ]]; then
+    echo "error: ${name} must not contain newline characters" >&2
+    exit 2
+  fi
+}
+
+probe_host_for() {
+  local host="$1"
+  if [[ "${host}" == \[*\] ]]; then
+    host="${host:1:${#host}-2}"
+  fi
+  if [[ -z "${host}" || "${host}" == "0.0.0.0" ]]; then
+    printf '127.0.0.1'
+  elif [[ "${host}" == "::" || "${host}" == "::1" ]]; then
+    printf '[::1]'
+  elif [[ "${host}" == *:* ]]; then
+    printf '[%s]' "${host}"
+  else
+    printf '%s' "${host}"
+  fi
+}
+
 if [[ "${EXPLICIT_CONFIG}" == "true" && ! -f "${CONFIG_FILE}" ]]; then
   echo "error: config file not found: ${CONFIG_FILE}" >&2
   exit 2
@@ -131,6 +207,7 @@ if [[ -f "${CONFIG_FILE}" ]]; then
 fi
 
 SIMAULT_BIND_HOST="${SIMAULT_BIND_HOST:-127.0.0.1}"
+PROBE_HOST="$(probe_host_for "${SIMAULT_BIND_HOST}")"
 SIMAULT_PORT="${SIMAULT_PORT:-8080}"
 SIMAULT_MANAGEMENT_PORT="${SIMAULT_MANAGEMENT_PORT:-9090}"
 SIMAULT_ADMIN_UI_PORT="${SIMAULT_ADMIN_UI_PORT:-3000}"
@@ -168,12 +245,49 @@ compose_cmd() {
 
 stop_portable() {
   if [[ -d "${PID_DIR}" ]]; then
+    local pidfile pid deadline alive
+    local -a pids=()
+    local -a pidfiles=()
     for pidfile in "${PID_DIR}"/*.pid; do
       [[ -f "${pidfile}" ]] || continue
-      pid="$(cat "${pidfile}")"
-      if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+      pid="$(tr -d '[:space:]' < "${pidfile}")"
+      pidfiles+=("${pidfile}")
+      if [[ "${pid}" =~ ^[0-9]+$ ]] && kill -0 "${pid}" 2>/dev/null; then
         kill "${pid}" 2>/dev/null || true
+        pids+=("${pid}")
       fi
+    done
+    if [[ ${#pids[@]} -gt 0 ]]; then
+      deadline=$((SECONDS + 15))
+      while (( SECONDS < deadline )); do
+        alive="false"
+        for pid in "${pids[@]}"; do
+          if kill -0 "${pid}" 2>/dev/null; then
+            alive="true"
+            break
+          fi
+        done
+        [[ "${alive}" == "false" ]] && break
+        sleep 0.2
+      done
+      for pid in "${pids[@]}"; do
+        if kill -0 "${pid}" 2>/dev/null; then
+          kill -9 "${pid}" 2>/dev/null || true
+        fi
+      done
+      for _ in 1 2 3 4 5; do
+        alive="false"
+        for pid in "${pids[@]}"; do
+          if kill -0 "${pid}" 2>/dev/null; then
+            alive="true"
+            break
+          fi
+        done
+        [[ "${alive}" == "false" ]] && break
+        sleep 0.2
+      done
+    fi
+    for pidfile in "${pidfiles[@]}"; do
       rm -f "${pidfile}"
     done
   fi
@@ -210,8 +324,8 @@ if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" ]]; then
 elif [[ -z "${MONGODB_URI}" ]]; then
   if [[ -f "${ENV_FILE}" ]]; then
     # Reuse previously configured URI from .env
-    MONGODB_URI="$(grep -E '^VAULT_MONGODB_URI=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-    PREV_LOCAL="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+    MONGODB_URI="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_URI")"
+    PREV_LOCAL="$(read_env_key "${ENV_FILE}" "SIMAULT_LOCAL_MONGO")"
     if [[ "${PREV_LOCAL}" == "true" || "${MONGODB_URI}" == mongodb://mongodb:* ]]; then
       LOCAL_MONGO="true"
       # Always align local MongoDB URI with the active SIMAULT_MONGO_PORT from simault.conf
@@ -290,13 +404,22 @@ rand_hex32() {
 EXISTING_ADMIN_KEY=""
 EXISTING_AUDIT_KEY=""
 if [[ -f "${ENV_FILE}" ]]; then
-  EXISTING_ADMIN_KEY="$(grep -E '^VAULT_ADMIN_API_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-  EXISTING_AUDIT_KEY="$(grep -E '^VAULT_AUDIT_SIGNING_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+  EXISTING_ADMIN_KEY="$(read_env_key "${ENV_FILE}" "VAULT_ADMIN_API_KEY")"
+  EXISTING_AUDIT_KEY="$(read_env_key "${ENV_FILE}" "VAULT_AUDIT_SIGNING_KEY")"
 fi
 
 ADMIN_KEY="${VAULT_ADMIN_API_KEY:-${EXISTING_ADMIN_KEY:-$(rand_hex32)}}"
 AUDIT_KEY="${VAULT_AUDIT_SIGNING_KEY:-${EXISTING_AUDIT_KEY:-$(rand_hex32)}}"
 PRIMARY_DB="${VAULT_MONGODB_DATABASE:-simault_system}"
+AUTH_AUDIENCE="${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
+
+validate_no_newlines "VAULT_MONGODB_URI" "${MONGODB_URI}"
+validate_no_newlines "VAULT_ADMIN_API_KEY" "${ADMIN_KEY}"
+validate_no_newlines "VAULT_AUDIT_SIGNING_KEY" "${AUDIT_KEY}"
+validate_no_newlines "SIMAULT_BIND_HOST" "${SIMAULT_BIND_HOST}"
+validate_no_newlines "VAULT_MONGODB_DATABASE" "${PRIMARY_DB}"
+validate_no_newlines "SIMAULT_VERSION" "${SIMAULT_VERSION}"
+validate_no_newlines "VAULT_AUTH_AUDIENCE" "${AUTH_AUDIENCE}"
 
 {
   echo "# Generated locally by quickstart.sh — never commit this file."
@@ -326,7 +449,7 @@ PRIMARY_DB="${VAULT_MONGODB_DATABASE:-simault_system}"
   echo "SIMAULT_MULTI_TENANT=${SIMAULT_MULTI_TENANT:-true}"
   echo "VAULT_ADMIN_API_KEY=${ADMIN_KEY}"
   echo "VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}"
-  echo "VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
+  echo "VAULT_AUTH_AUDIENCE=${AUTH_AUDIENCE}"
   echo "VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}"
   echo "VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}"
   echo "VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}"
@@ -338,7 +461,7 @@ wait_for_ready() {
   local label="$2"
   local attempts="$3"
   for _ in $(seq 1 "${attempts}"); do
-    if curl -fsS "${url}" >/dev/null 2>&1; then
+    if curl -fsSg "${url}" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -381,7 +504,7 @@ if [[ "${MODE}" == "docker" ]]; then
     fi
     exit 1
   fi
-  wait_for_ready "http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 30
+  wait_for_ready "http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 30
 else
   # Portable mode: run simault.jar (Java 21) + bin/simault-admin-ui directly
   command -v java >/dev/null 2>&1 || { echo "error: Java 21 is required for --portable mode." >&2; exit 1; }
@@ -395,10 +518,7 @@ else
 
   echo "Starting Simault (portable Java 21) in production security + database-per-tenant mode..."
   (
-    set -a
-    # shellcheck source=/dev/null
-    source "${ENV_FILE}"
-    set +a
+    load_env_file "${ENV_FILE}"
     export VAULT_ENVIRONMENT=production
     export VAULT_SECURITY_KMS_PROVIDER=local
     export VAULT_SECURITY_KEY_CUSTODY=platform-secret
@@ -423,12 +543,12 @@ else
   (
     export PORT="${SIMAULT_ADMIN_UI_PORT}"
     export HOSTNAME="${SIMAULT_BIND_HOST}"
-    export SIMAULT_BACKEND_URL="http://127.0.0.1:${SIMAULT_PORT}"
+    export SIMAULT_BACKEND_URL="http://${PROBE_HOST}:${SIMAULT_PORT}"
     export SIMAULT_MULTI_TENANT="${SIMAULT_MULTI_TENANT:-true}"
     nohup "${ADMIN_UI_BIN}" > "${SECRETS_DIR}/logs/admin-ui.log" 2>&1 &
     echo $! > "${PID_DIR}/admin-ui.pid"
   )
-  wait_for_ready "http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 20
+  wait_for_ready "http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 20
 fi
 
 MONGO_SUMMARY="External MongoDB (${PRIMARY_DB})"
@@ -441,8 +561,8 @@ cat <<EOF
 ====================================================================
 Simault is UP (production security + database-per-tenant isolation)
 ====================================================================
-  API URL:          http://${SIMAULT_BIND_HOST}:${SIMAULT_PORT}
-  Admin UI:         http://${SIMAULT_BIND_HOST}:${SIMAULT_ADMIN_UI_PORT}
+  API URL:          http://${PROBE_HOST}:${SIMAULT_PORT}
+  Admin UI:         http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT}
   Management Port:  http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health (isolated)
   MongoDB:          ${MONGO_SUMMARY}
   Config File:      ${CONFIG_FILE}
@@ -453,7 +573,7 @@ Simault is UP (production security + database-per-tenant isolation)
 Next steps:
   1. Run the end-to-end security & database-per-tenant verification:
        ./verify-quickstart.sh
-  2. Open the Admin UI at http://${SIMAULT_BIND_HOST}:${SIMAULT_ADMIN_UI_PORT} and sign in with
+  2. Open the Admin UI at http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT} and sign in with
      VAULT_ADMIN_API_KEY from ${ENV_FILE}.
   3. To stop cleanly:
        ./quickstart.sh --down

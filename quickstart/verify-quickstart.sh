@@ -16,18 +16,49 @@
 #   7. HMAC-SHA256 hash-chained audit trail verification (intact=true)
 #
 # Usage:
-#   ./verify-quickstart.sh [--keep-demo-app]
+#   ./verify-quickstart.sh [--config <file>] [--keep-demo-app]
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/.env"
+CONFIG_FILE="${SIMAULT_CONFIG_FILE:-}"
+EXPLICIT_CONFIG="false"
+if [[ -n "${CONFIG_FILE}" ]]; then
+  EXPLICIT_CONFIG="true"
+fi
 KEEP_DEMO="false"
 
-if [[ "${1:-}" == "--keep-demo-app" ]]; then
-  KEEP_DEMO="true"
-elif [[ -n "${1:-}" ]]; then
-  echo "Usage: ./verify-quickstart.sh [--keep-demo-app]" >&2
+usage() {
+  echo "Usage: ./verify-quickstart.sh [--config <file>] [--keep-demo-app]"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-demo-app)
+      KEEP_DEMO="true"
+      shift
+      ;;
+    --config)
+      [[ $# -ge 2 ]] || { echo "error: --config requires a value" >&2; exit 2; }
+      CONFIG_FILE="$2"
+      EXPLICIT_CONFIG="true"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "${EXPLICIT_CONFIG}" == "true" && ! -f "${CONFIG_FILE}" ]]; then
+  echo "error: config file not found: ${CONFIG_FILE}" >&2
   exit 2
 fi
 
@@ -36,29 +67,100 @@ if [[ ! -f "${ENV_FILE}" ]]; then
   exit 1
 fi
 
-# Load local quickstart env without exporting secrets into subshells unnecessarily
-ADMIN_KEY="$(grep -E '^VAULT_ADMIN_API_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-AUDIENCE="$(grep -E '^VAULT_AUTH_AUDIENCE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-LOCAL_MONGO="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-PRIMARY_DB="$(grep -E '^VAULT_MONGODB_DATABASE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-ENV_PORT="$(grep -E '^SIMAULT_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-ENV_MGMT_PORT="$(grep -E '^SIMAULT_MANAGEMENT_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-ENV_UI_PORT="$(grep -E '^SIMAULT_ADMIN_UI_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-ENV_MONGO_PORT="$(grep -E '^SIMAULT_MONGO_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+# Safely load KEY=VALUE settings from simault.conf without executing shell code.
+# Explicit environment variables take precedence over values in the config file.
+load_config_file() {
+  local file="$1"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*# || "${line}" =~ ^[[:space:]]*$ ]] && continue
+    if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      if [[ "${val}" == \"*\" && "${val}" == *\" && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "${val}" == \'*\' && "${val}" == *\' && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+      if [[ -z "${!key+x}" ]]; then
+        printf -v "${key}" '%s' "${val}"
+      fi
+    fi
+  done < "${file}"
+}
 
+read_env_key() {
+  local file="$1"
+  local target="$2"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*# || "${line}" =~ ^[[:space:]]*$ ]] && continue
+    [[ "${line}" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    if [[ "${key}" == "${target}" ]]; then
+      if [[ "${val}" == \"*\" && "${val}" == *\" && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "${val}" == \'*\' && "${val}" == *\' && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+      printf '%s' "${val}"
+      return 0
+    fi
+  done < "${file}"
+  return 0
+}
+
+probe_host_for() {
+  local host="$1"
+  if [[ "${host}" == \[*\] ]]; then
+    host="${host:1:${#host}-2}"
+  fi
+  if [[ -z "${host}" || "${host}" == "0.0.0.0" ]]; then
+    printf '127.0.0.1'
+  elif [[ "${host}" == "::" || "${host}" == "::1" ]]; then
+    printf '[::1]'
+  elif [[ "${host}" == *:* ]]; then
+    printf '[%s]' "${host}"
+  else
+    printf '%s' "${host}"
+  fi
+}
+
+if [[ "${EXPLICIT_CONFIG}" == "true" ]]; then
+  load_config_file "${CONFIG_FILE}"
+fi
+
+# Load local quickstart env without exporting secrets into subshells unnecessarily
+ADMIN_KEY="$(read_env_key "${ENV_FILE}" "VAULT_ADMIN_API_KEY")"
+AUDIENCE="$(read_env_key "${ENV_FILE}" "VAULT_AUTH_AUDIENCE")"
+LOCAL_MONGO="$(read_env_key "${ENV_FILE}" "SIMAULT_LOCAL_MONGO")"
+PRIMARY_DB="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_DATABASE")"
+ENV_BIND_HOST="$(read_env_key "${ENV_FILE}" "SIMAULT_BIND_HOST")"
+ENV_PORT="$(read_env_key "${ENV_FILE}" "SIMAULT_PORT")"
+ENV_MGMT_PORT="$(read_env_key "${ENV_FILE}" "SIMAULT_MANAGEMENT_PORT")"
+ENV_UI_PORT="$(read_env_key "${ENV_FILE}" "SIMAULT_ADMIN_UI_PORT")"
+ENV_MONGO_PORT="$(read_env_key "${ENV_FILE}" "SIMAULT_MONGO_PORT")"
+
+SIMAULT_BIND_HOST="${SIMAULT_BIND_HOST:-${ENV_BIND_HOST:-127.0.0.1}}"
 SIMAULT_PORT="${SIMAULT_PORT:-${ENV_PORT:-8080}}"
 SIMAULT_MANAGEMENT_PORT="${SIMAULT_MANAGEMENT_PORT:-${ENV_MGMT_PORT:-9090}}"
 SIMAULT_ADMIN_UI_PORT="${SIMAULT_ADMIN_UI_PORT:-${ENV_UI_PORT:-3000}}"
 SIMAULT_MONGO_PORT="${SIMAULT_MONGO_PORT:-${ENV_MONGO_PORT:-27017}}"
 
-BASE_URL="${SIMAULT_URL:-http://127.0.0.1:${SIMAULT_PORT}}"
+PROBE_HOST="$(probe_host_for "${SIMAULT_BIND_HOST}")"
+BASE_URL="${SIMAULT_URL:-http://${PROBE_HOST}:${SIMAULT_PORT}}"
 MGMT_URL="${SIMAULT_MGMT_URL:-http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}}"
-ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}}"
+ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT}}"
 
 [[ -n "${ADMIN_KEY}" ]] || { echo "error: VAULT_ADMIN_API_KEY missing in ${ENV_FILE}" >&2; exit 1; }
 AUDIENCE="${AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
 PRIMARY_DB="${PRIMARY_DB:-simault_system}"
-DEFAULT_DB="$(grep -E '^VAULT_TENANTS_DEFAULT_DATABASE=' "${ENV_FILE}" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+DEFAULT_DB="$(read_env_key "${ENV_FILE}" "VAULT_TENANTS_DEFAULT_DATABASE")"
 DEFAULT_DB="${DEFAULT_DB:-default}"
 
 SIMAULT_BIN=""
@@ -123,7 +225,7 @@ extract_json_field() {
   if command -v jq >/dev/null 2>&1; then
     printf '%s' "${json}" | jq -r ".${field} // empty"
   elif command -v python3 >/dev/null 2>&1; then
-    printf '%s' "${json}" | python3 -c "import json,sys; print(json.load(sys.stdin).get('${field}',''))"
+    printf '%s' "${json}" | python3 -c 'import json,sys; val = json.load(sys.stdin).get(sys.argv[1]); print("" if val is None else val)' "${field}"
   else
     printf '%s' "${json}" | sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
   fi

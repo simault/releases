@@ -63,7 +63,7 @@ What this starts automatically:
 2. **`simault`** — hardened API + Explicit CSFLE engine in production security mode + database-per-tenant isolation (`127.0.0.1:8080`, isolated management on `127.0.0.1:9090`).
 3. **`admin-ui`** — multi-tenant Admin UI (`127.0.0.1:3000`).
 
-> **Non-FIPS 140-3 Notice:** The local quickstart bundles **MongoDB Community Server 8.0** (`mongo:8.0`) and standard non-FIPS container images. It does **not** provide FIPS 140-3 validated cryptography (`vault.crypto.fips=true` is not supported in this local stack). For FIPS 140-3 validated deployments (such as regulated environments or Red Hat OpenShift with `fips: true`), deploy **Simault Enterprise** (Red Hat UBI 9 FIPS images + OpenShift Operator) with a **Bring-Your-Own (BYO)** FIPS-configured **MongoDB Enterprise** replica set or external cluster licensed directly from MongoDB, Inc. See [`docs/crypto-inventory.md`](../../docs/crypto-inventory.md) for FIPS 140-3 details.
+> **Non-FIPS 140-3 Notice:** The local quickstart bundles **MongoDB Community Server 8.0** (`mongo:8.0`) and standard non-FIPS container images. It does **not** provide FIPS 140-3 validated cryptography (`vault.crypto.fips=true` is not supported in this local stack). For FIPS 140-3 validated deployments (such as regulated environments or Red Hat OpenShift with `fips: true`), deploy **Simault Enterprise** (Red Hat UBI 9 FIPS images + OpenShift Operator) with a **Bring-Your-Own (BYO)** FIPS-configured **MongoDB Enterprise** replica set or external cluster licensed directly from MongoDB, Inc. See [`docs/crypto-inventory.md`](https://github.com/simault/simault/blob/main/docs/crypto-inventory.md) for FIPS 140-3 details.
 
 On first run, `quickstart.sh` creates `./.secrets/master-key.txt` (96 random bytes, mode `0600`) and `./.env` (fresh 32-byte `VAULT_ADMIN_API_KEY` and `VAULT_AUDIT_SIGNING_KEY`). Neither file is ever committed.
 
@@ -141,6 +141,6 @@ This build installs fresh only. If a quickstart from an earlier build left data 
 
 ## Licensing & Third-Party Acknowledgments
 
-- **Simault License (`Apache-2.0`):** Simault core (server, Admin UI, CLI, Helm charts, quickstart, and client SDKs) is open-source software licensed under the [Apache License, Version 2.0](../../LICENSE).
+- **Simault License (`Apache-2.0`):** Simault core (server, Admin UI, CLI, Helm charts, quickstart, and client SDKs) is open-source software licensed under the [Apache License, Version 2.0](../LICENSE).
 - **MongoDB®:** The default local container uses **MongoDB Community Server 8.0** (`mongo:8.0`), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). **MongoDB Enterprise Advanced** and **MongoDB Atlas** require separate commercial subscriptions or cloud terms directly from MongoDB, Inc. (Simault Enterprise follows a **BYO MongoDB Enterprise** model and does not bundle or sublicense MongoDB Enterprise).
 - **Red Hat® OpenShift® & UBI:** Running Simault Enterprise on Red Hat OpenShift requires your own valid Red Hat subscription under the [Red Hat Enterprise Agreement](https://www.redhat.com/en/about/agreements); Red Hat Universal Base Images (UBI) are governed by the [Red Hat UBI EULA](https://www.redhat.com/en/about/red-hat-end-user-license-agreements#UBI).
