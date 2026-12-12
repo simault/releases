@@ -11,6 +11,7 @@
 #   ./quickstart.sh --local-mongo                       Explicit local MongoDB Enterprise 8.0 RS
 #   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas / external RS
 #   ./quickstart.sh --portable --mongodb-uri "..."      No-Docker portable bundle (Java 21 + Go bins)
+#   ./quickstart.sh --config /path/to/simault.conf      Use custom port config file (default: ./simault.conf)
 #   ./quickstart.sh --down                              Stop running quickstart stack
 #   ./quickstart.sh --reset                             Stop stack and remove generated local state
 
@@ -19,6 +20,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_DIR="${SCRIPT_DIR}/.secrets"
 ENV_FILE="${SCRIPT_DIR}/.env"
+CONFIG_FILE="${SIMAULT_CONFIG_FILE:-${SCRIPT_DIR}/simault.conf}"
+EXPLICIT_CONFIG="false"
 PID_DIR="${SECRETS_DIR}/pids"
 
 MODE="docker"
@@ -42,6 +45,7 @@ Usage:
   ./quickstart.sh --reset                              Stop services and wipe ./.secrets, ./.env, and local DB volume
 
 Options:
+  --config <file>             Port/server config file (default: ./simault.conf, or env SIMAULT_CONFIG_FILE)
   --version <ver>             Release tag to run (default: 0.1.0-beta.2, or env SIMAULT_VERSION)
   -h, --help                  Show this help
 EOF
@@ -62,6 +66,12 @@ while [[ $# -gt 0 ]]; do
     --portable)
       MODE="portable"
       shift
+      ;;
+    --config)
+      [[ $# -ge 2 ]] || { echo "error: --config requires a value" >&2; exit 2; }
+      CONFIG_FILE="$2"
+      EXPLICIT_CONFIG="true"
+      shift 2
       ;;
     --version)
       [[ $# -ge 2 ]] || { echo "error: --version requires a value" >&2; exit 2; }
@@ -87,6 +97,63 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Safely load KEY=VALUE settings from simault.conf without executing shell code.
+# Explicit environment variables take precedence over values in the config file.
+load_config_file() {
+  local file="$1"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*# || "${line}" =~ ^[[:space:]]*$ ]] && continue
+    if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      # Strip optional matching single or double quotes
+      if [[ "${val}" == \"*\" && "${val}" == *\" && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "${val}" == \'*\' && "${val}" == *\' && ${#val} -ge 2 ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+      if [[ -z "${!key+x}" ]]; then
+        printf -v "${key}" '%s' "${val}"
+      fi
+    fi
+  done < "${file}"
+}
+
+if [[ "${EXPLICIT_CONFIG}" == "true" && ! -f "${CONFIG_FILE}" ]]; then
+  echo "error: config file not found: ${CONFIG_FILE}" >&2
+  exit 2
+fi
+if [[ -f "${CONFIG_FILE}" ]]; then
+  load_config_file "${CONFIG_FILE}"
+fi
+
+SIMAULT_BIND_HOST="${SIMAULT_BIND_HOST:-127.0.0.1}"
+SIMAULT_PORT="${SIMAULT_PORT:-8080}"
+SIMAULT_MANAGEMENT_PORT="${SIMAULT_MANAGEMENT_PORT:-9090}"
+SIMAULT_ADMIN_UI_PORT="${SIMAULT_ADMIN_UI_PORT:-3000}"
+SIMAULT_MONGO_PORT="${SIMAULT_MONGO_PORT:-27017}"
+
+validate_port() {
+  local name="$1"
+  local val="$2"
+  if [[ ! "${val}" =~ ^[0-9]+$ ]] || (( val < 1 || val > 65535 )); then
+    echo "error: ${name} must be an integer port between 1 and 65535 (got '${val}')" >&2
+    exit 2
+  fi
+}
+
+validate_port "SIMAULT_PORT" "${SIMAULT_PORT}"
+validate_port "SIMAULT_MANAGEMENT_PORT" "${SIMAULT_MANAGEMENT_PORT}"
+validate_port "SIMAULT_ADMIN_UI_PORT" "${SIMAULT_ADMIN_UI_PORT}"
+validate_port "SIMAULT_MONGO_PORT" "${SIMAULT_MONGO_PORT}"
+
+if [[ "${SIMAULT_PORT}" == "${SIMAULT_MANAGEMENT_PORT}" || "${SIMAULT_PORT}" == "${SIMAULT_ADMIN_UI_PORT}" || "${SIMAULT_MANAGEMENT_PORT}" == "${SIMAULT_ADMIN_UI_PORT}" ]]; then
+  echo "error: SIMAULT_PORT (${SIMAULT_PORT}), SIMAULT_MANAGEMENT_PORT (${SIMAULT_MANAGEMENT_PORT}), and SIMAULT_ADMIN_UI_PORT (${SIMAULT_ADMIN_UI_PORT}) must be distinct." >&2
+  exit 2
+fi
 
 compose_cmd() {
   if docker compose version >/dev/null 2>&1; then
@@ -139,7 +206,7 @@ fi
 
 if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" ]]; then
   LOCAL_MONGO="true"
-  MONGODB_URI="mongodb://mongodb:27017/?replicaSet=rs0"
+  MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
 elif [[ -z "${MONGODB_URI}" ]]; then
   if [[ -f "${ENV_FILE}" ]]; then
     # Reuse previously configured URI from .env
@@ -147,6 +214,8 @@ elif [[ -z "${MONGODB_URI}" ]]; then
     PREV_LOCAL="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
     if [[ "${PREV_LOCAL}" == "true" || "${MONGODB_URI}" == mongodb://mongodb:* ]]; then
       LOCAL_MONGO="true"
+      # Always align local MongoDB URI with the active SIMAULT_MONGO_PORT from simault.conf
+      MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
     fi
   fi
   if [[ -z "${MONGODB_URI}" ]]; then
@@ -156,8 +225,15 @@ elif [[ -z "${MONGODB_URI}" ]]; then
     fi
     # Default local launch: spin up local MongoDB Enterprise 8.0 replica set container
     LOCAL_MONGO="true"
-    MONGODB_URI="mongodb://mongodb:27017/?replicaSet=rs0"
-    echo "No --mongodb-uri provided: launching local MongoDB Enterprise 8.0 replica set container."
+    MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
+    echo "No --mongodb-uri provided: launching local MongoDB Enterprise 8.0 replica set container on port ${SIMAULT_MONGO_PORT}."
+  fi
+fi
+
+if [[ "${LOCAL_MONGO}" == "true" ]]; then
+  if [[ "${SIMAULT_MONGO_PORT}" == "${SIMAULT_PORT}" || "${SIMAULT_MONGO_PORT}" == "${SIMAULT_MANAGEMENT_PORT}" || "${SIMAULT_MONGO_PORT}" == "${SIMAULT_ADMIN_UI_PORT}" ]]; then
+    echo "error: SIMAULT_MONGO_PORT (${SIMAULT_MONGO_PORT}) must differ from SIMAULT_PORT, SIMAULT_MANAGEMENT_PORT, and SIMAULT_ADMIN_UI_PORT." >&2
+    exit 2
   fi
 fi
 
@@ -236,14 +312,18 @@ PRIMARY_DB="${VAULT_MONGODB_DATABASE:-simault_system}"
   fi
   echo "SIMAULT_LOCAL_MONGO=${LOCAL_MONGO}"
   echo "SIMAULT_CONTAINER_USER=${CONTAINER_USER}"
-  echo "SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST:-127.0.0.1}"
+  echo "SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST}"
+  echo "SIMAULT_PORT=${SIMAULT_PORT}"
+  echo "SIMAULT_MANAGEMENT_PORT=${SIMAULT_MANAGEMENT_PORT}"
+  echo "SIMAULT_ADMIN_UI_PORT=${SIMAULT_ADMIN_UI_PORT}"
+  echo "SIMAULT_MONGO_PORT=${SIMAULT_MONGO_PORT}"
   echo "VAULT_MONGODB_URI=${MONGODB_URI}"
   echo "VAULT_MONGODB_DATABASE=${PRIMARY_DB}"
   echo "VAULT_TENANTS_MULTI_TENANT=${VAULT_TENANTS_MULTI_TENANT:-true}"
   echo "SIMAULT_MULTI_TENANT=${SIMAULT_MULTI_TENANT:-true}"
   echo "VAULT_ADMIN_API_KEY=${ADMIN_KEY}"
   echo "VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}"
-  echo "VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:8080}"
+  echo "VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
   echo "VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}"
   echo "VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}"
   echo "VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}"
@@ -270,12 +350,12 @@ if [[ "${MODE}" == "docker" ]]; then
     exit 1
   fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
-    echo "Starting local MongoDB Enterprise 8.0 replica set..."
+    echo "Starting local MongoDB Enterprise 8.0 replica set on port ${SIMAULT_MONGO_PORT}..."
     compose_cmd --profile local-mongo up -d mongodb
     echo "Waiting for MongoDB Enterprise replica set rs0 to elect primary..."
     MONGO_READY="false"
     for _ in $(seq 1 45); do
-      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "try { rs.status(); quit(rs.hello().isWritablePrimary ? 0 : 1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}); quit(1); }" >/dev/null 2>&1; then
+      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "try { rs.status(); if (rs.hello().isWritablePrimary) quit(0); const c = rs.conf(); if (c.members.length === 1 && c.members[0].host !== 'mongodb:${SIMAULT_MONGO_PORT}') { c.members[0].host = 'mongodb:${SIMAULT_MONGO_PORT}'; rs.reconfig(c, {force: true}); } quit(1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:${SIMAULT_MONGO_PORT}'}]}); quit(1); }" >/dev/null 2>&1; then
         MONGO_READY="true"
         break
       fi
@@ -289,7 +369,7 @@ if [[ "${MODE}" == "docker" ]]; then
   fi
   echo "Starting Simault (${SIMAULT_IMAGE:-${SIMAULT_VERSION}}) and Admin UI in production security + database-per-tenant mode..."
   compose_cmd up -d simault admin-ui
-  if ! wait_for_ready "http://127.0.0.1:9090/actuator/health/readiness" "Simault" 60; then
+  if ! wait_for_ready "http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health/readiness" "Simault" 60; then
     echo "--- Recent Simault logs ---" >&2
     compose_cmd logs --tail 60 simault >&2 || true
     echo "" >&2
@@ -298,7 +378,7 @@ if [[ "${MODE}" == "docker" ]]; then
     fi
     exit 1
   fi
-  wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 30
+  wait_for_ready "http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 30
 else
   # Portable mode: run simault.jar (Java 21) + bin/simault-admin-ui directly
   command -v java >/dev/null 2>&1 || { echo "error: Java 21 is required for --portable mode." >&2; exit 1; }
@@ -321,35 +401,36 @@ else
     export VAULT_SECURITY_KEY_CUSTODY=platform-secret
     export VAULT_SECURITY_MASTER_KEY_PATH="${MASTER_KEY_FILE}"
     export VAULT_SECURITY_MASTER_KEY_CHECKS=strict
-    export MANAGEMENT_SERVER_PORT=9090
+    export SERVER_PORT="${SIMAULT_PORT}"
+    export SERVER_ADDRESS="${SIMAULT_BIND_HOST}"
+    export MANAGEMENT_SERVER_PORT="${SIMAULT_MANAGEMENT_PORT}"
     export MANAGEMENT_SERVER_ADDRESS=127.0.0.1
-    export SERVER_ADDRESS="${SIMAULT_BIND_HOST:-127.0.0.1}"
     export SIMAULT_LOG_DIR="${SECRETS_DIR}/logs"
     nohup java -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError \
       -jar "${JAR_PATH}" > "${SECRETS_DIR}/logs/simault-stdout.log" 2>&1 &
     echo $! > "${PID_DIR}/simault.pid"
   )
 
-  if ! wait_for_ready "http://127.0.0.1:9090/actuator/health/readiness" "Simault" 60; then
+  if ! wait_for_ready "http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health/readiness" "Simault" 60; then
     tail -n 60 "${SECRETS_DIR}/logs/simault-stdout.log" >&2 || true
     exit 1
   fi
 
   echo "Starting Admin UI (portable static Go binary)..."
   (
-    export PORT=3000
-    export HOSTNAME="${SIMAULT_BIND_HOST:-127.0.0.1}"
-    export SIMAULT_BACKEND_URL="http://127.0.0.1:8080"
+    export PORT="${SIMAULT_ADMIN_UI_PORT}"
+    export HOSTNAME="${SIMAULT_BIND_HOST}"
+    export SIMAULT_BACKEND_URL="http://127.0.0.1:${SIMAULT_PORT}"
     export SIMAULT_MULTI_TENANT="${SIMAULT_MULTI_TENANT:-true}"
     nohup "${ADMIN_UI_BIN}" > "${SECRETS_DIR}/logs/admin-ui.log" 2>&1 &
     echo $! > "${PID_DIR}/admin-ui.pid"
   )
-  wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 20
+  wait_for_ready "http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 20
 fi
 
 MONGO_SUMMARY="External MongoDB (${PRIMARY_DB})"
 if [[ "${LOCAL_MONGO}" == "true" ]]; then
-  MONGO_SUMMARY="Local MongoDB Enterprise 8.0 RS (container: mongodb)"
+  MONGO_SUMMARY="Local MongoDB Enterprise 8.0 RS (127.0.0.1:${SIMAULT_MONGO_PORT}, container: mongodb)"
 fi
 
 cat <<EOF
@@ -357,10 +438,11 @@ cat <<EOF
 ====================================================================
 Simault is UP (production security + database-per-tenant isolation)
 ====================================================================
-  API URL:          http://127.0.0.1:8080
-  Admin UI:         http://127.0.0.1:3000
-  Management Port:  http://127.0.0.1:9090/actuator/health (isolated)
+  API URL:          http://${SIMAULT_BIND_HOST}:${SIMAULT_PORT}
+  Admin UI:         http://${SIMAULT_BIND_HOST}:${SIMAULT_ADMIN_UI_PORT}
+  Management Port:  http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health (isolated)
   MongoDB:          ${MONGO_SUMMARY}
+  Config File:      ${CONFIG_FILE}
   Tenant Databases: <tenantId> (unprefixed collections)
   Master Key:       ${MASTER_KEY_FILE} (96 bytes, strict mode)
   Admin API Key:    stored in ${ENV_FILE} (VAULT_ADMIN_API_KEY)
@@ -368,7 +450,7 @@ Simault is UP (production security + database-per-tenant isolation)
 Next steps:
   1. Run the end-to-end security & database-per-tenant verification:
        ./verify-quickstart.sh
-  2. Open the Admin UI at http://127.0.0.1:3000 and sign in with
+  2. Open the Admin UI at http://${SIMAULT_BIND_HOST}:${SIMAULT_ADMIN_UI_PORT} and sign in with
      VAULT_ADMIN_API_KEY from ${ENV_FILE}.
   3. To stop cleanly:
        ./quickstart.sh --down

@@ -64,6 +64,20 @@ What this starts automatically:
 
 On first run, `quickstart.sh` creates `./.secrets/master-key.txt` (96 random bytes, mode `0600`) and `./.env` (fresh 32-byte `VAULT_ADMIN_API_KEY` and `VAULT_AUDIT_SIGNING_KEY`). Neither file is ever committed.
 
+### Customizing Server & Local MongoDB Ports (`simault.conf`)
+
+All ports are configurable in [`simault.conf`](./simault.conf) (or pass `--config /path/to/simault.conf`; explicit environment variables override the file):
+
+| Setting | Default | Description |
+| :--- | :--- | :--- |
+| `SIMAULT_BIND_HOST` | `127.0.0.1` | Host interface to bind the API and Admin UI |
+| `SIMAULT_PORT` | `8080` | Simault API server port |
+| `SIMAULT_MANAGEMENT_PORT` | `9090` | Isolated management/actuator port (always `127.0.0.1`) |
+| `SIMAULT_ADMIN_UI_PORT` | `3000` | Admin UI HTTP port |
+| `SIMAULT_MONGO_PORT` | `27017` | Local MongoDB Enterprise server port (ignored for MongoDB Atlas `mongodb+srv://...`, whose port is fixed by Atlas SRV DNS) |
+
+Both `./quickstart.sh` (Docker and `--portable`) and `./verify-quickstart.sh` automatically read these ports.
+
 ---
 
 ## Lane 2: Connect to MongoDB Atlas or an External Replica Set

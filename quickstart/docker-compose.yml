@@ -4,6 +4,13 @@
 #   ./quickstart.sh                                  # Local launch: spins up MongoDB Enterprise 8.0 RS
 #   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Enterprise 8.0 RS
 #   ./quickstart.sh --mongodb-uri "mongodb+srv://..."# External MongoDB Atlas / replica set (needs readWriteAnyDatabase)
+#   ./quickstart.sh --config /path/to/simault.conf   # Use custom port configuration file
+#
+# Ports are configured in ./simault.conf (or via environment variables):
+#   SIMAULT_PORT            (default: 8080)  - Simault API server port
+#   SIMAULT_MANAGEMENT_PORT (default: 9090)  - Isolated management / actuator port (127.0.0.1 only)
+#   SIMAULT_ADMIN_UI_PORT   (default: 3000)  - Admin UI port
+#   SIMAULT_MONGO_PORT      (default: 27017) - Local MongoDB Enterprise port (ignored for Atlas SRV)
 #
 # Security & Tenancy defaults enforced:
 #   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
@@ -13,7 +20,7 @@
 #   - VAULT_SECURITY_KEY_CUSTODY=platform-secret (96-byte 0600 master key mounted read-only)
 #   - VAULT_AUTH_TOKEN_BINDING=required (X25519 / ECDH-P256 bound st2. tokens + E2E AES-256-GCM secrets)
 #   - VAULT_POLICY_DEFAULT_ALLOW=false (default-deny ABAC)
-#   - MANAGEMENT_SERVER_PORT=9090 bound strictly to 127.0.0.1
+#   - MANAGEMENT_SERVER_PORT bound strictly to 127.0.0.1
 #   - Read-only root filesystems, cap_drop: ALL, no-new-privileges, non-root UID
 
 services:
@@ -30,11 +37,12 @@ services:
       - /tmp:size=64m,exec,nosuid,nodev
       - /app/logs:size=64m,noexec,nosuid,nodev,mode=0770
     ports:
-      - "${SIMAULT_BIND_HOST:-127.0.0.1}:8080:8080"
-      - "127.0.0.1:9090:9090"
+      - "${SIMAULT_BIND_HOST:-127.0.0.1}:${SIMAULT_PORT:-8080}:${SIMAULT_PORT:-8080}"
+      - "127.0.0.1:${SIMAULT_MANAGEMENT_PORT:-9090}:${SIMAULT_MANAGEMENT_PORT:-9090}"
     volumes:
       - ./.secrets/master-key.txt:/etc/simault/master-key:ro
     environment:
+      SERVER_PORT: "${SIMAULT_PORT:-8080}"
       VAULT_ENVIRONMENT: production
       VAULT_SECURITY_KMS_PROVIDER: local
       VAULT_SECURITY_KEY_CUSTODY: platform-secret
@@ -46,14 +54,14 @@ services:
       VAULT_TENANTS_MULTI_TENANT: ${VAULT_TENANTS_MULTI_TENANT:-true}
       VAULT_ADMIN_API_KEY: ${VAULT_ADMIN_API_KEY:?Set VAULT_ADMIN_API_KEY via ./quickstart.sh}
       VAULT_AUDIT_SIGNING_KEY: ${VAULT_AUDIT_SIGNING_KEY:?Set VAULT_AUDIT_SIGNING_KEY via ./quickstart.sh}
-      VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:8080}
+      VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT:-8080}}
       VAULT_AUTH_TOKEN_BINDING: ${VAULT_AUTH_TOKEN_BINDING:-required}
       VAULT_POLICY_DEFAULT_ALLOW: ${VAULT_POLICY_DEFAULT_ALLOW:-false}
       VAULT_MCP_ENABLED: ${VAULT_MCP_ENABLED:-false}
-      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_SERVER_PORT: "${SIMAULT_MANAGEMENT_PORT:-9090}"
       SIMAULT_LOG_DIR: /app/logs
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9090/actuator/health/readiness >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT:-9090}/actuator/health/readiness >/dev/null"]
       interval: 5s
       timeout: 3s
       retries: 24
@@ -71,11 +79,11 @@ services:
     cap_drop:
       - ALL
     ports:
-      - "${SIMAULT_BIND_HOST:-127.0.0.1}:3000:3000"
+      - "${SIMAULT_BIND_HOST:-127.0.0.1}:${SIMAULT_ADMIN_UI_PORT:-3000}:${SIMAULT_ADMIN_UI_PORT:-3000}"
     environment:
-      PORT: "3000"
+      PORT: "${SIMAULT_ADMIN_UI_PORT:-3000}"
       HOSTNAME: "0.0.0.0"
-      SIMAULT_BACKEND_URL: http://simault:8080
+      SIMAULT_BACKEND_URL: http://simault:${SIMAULT_PORT:-8080}
       SIMAULT_MULTI_TENANT: ${SIMAULT_MULTI_TENANT:-true}
     depends_on:
       simault:
@@ -90,11 +98,14 @@ services:
     networks:
       - simault-net
 
-  # Local single-node MongoDB Enterprise 8.0 replica set (started automatically for local launches)
+  # Local single-node MongoDB Enterprise 8.0 replica set (started automatically for local launches).
+  # Runs on SIMAULT_MONGO_PORT (default 27017); ignored when connecting to MongoDB Atlas (fixed SRV port).
   mongodb:
     image: ${SIMAULT_MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.0-ubi8}
     profiles: ["local-mongo"]
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    command: ["mongod", "--replSet", "rs0", "--port", "${SIMAULT_MONGO_PORT:-27017}", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:${SIMAULT_MONGO_PORT:-27017}:${SIMAULT_MONGO_PORT:-27017}"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -104,11 +115,8 @@ services:
     healthcheck:
       test:
         [
-          "CMD",
-          "mongosh",
-          "--quiet",
-          "--eval",
-          "try { rs.status(); quit(rs.hello().isWritablePrimary ? 0 : 1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}); quit(1); }"
+          "CMD-SHELL",
+          "mongosh --quiet --port ${SIMAULT_MONGO_PORT:-27017} --eval \"try { rs.status(); if (rs.hello().isWritablePrimary) quit(0); const c = rs.conf(); if (c.members.length === 1 && c.members[0].host !== 'mongodb:${SIMAULT_MONGO_PORT:-27017}') { c.members[0].host = 'mongodb:${SIMAULT_MONGO_PORT:-27017}'; rs.reconfig(c, {force: true}); } quit(1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:${SIMAULT_MONGO_PORT:-27017}'}]}); quit(1); }\""
         ]
       interval: 3s
       timeout: 5s

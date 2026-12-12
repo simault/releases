@@ -41,12 +41,22 @@ ADMIN_KEY="$(grep -E '^VAULT_ADMIN_API_KEY=' "${ENV_FILE}" | head -1 | cut -d= -
 AUDIENCE="$(grep -E '^VAULT_AUTH_AUDIENCE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
 LOCAL_MONGO="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
 PRIMARY_DB="$(grep -E '^VAULT_MONGODB_DATABASE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
-BASE_URL="${SIMAULT_URL:-http://127.0.0.1:8080}"
-MGMT_URL="${SIMAULT_MGMT_URL:-http://127.0.0.1:9090}"
-ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://127.0.0.1:3000}"
+ENV_PORT="$(grep -E '^SIMAULT_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+ENV_MGMT_PORT="$(grep -E '^SIMAULT_MANAGEMENT_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+ENV_UI_PORT="$(grep -E '^SIMAULT_ADMIN_UI_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+ENV_MONGO_PORT="$(grep -E '^SIMAULT_MONGO_PORT=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+
+SIMAULT_PORT="${SIMAULT_PORT:-${ENV_PORT:-8080}}"
+SIMAULT_MANAGEMENT_PORT="${SIMAULT_MANAGEMENT_PORT:-${ENV_MGMT_PORT:-9090}}"
+SIMAULT_ADMIN_UI_PORT="${SIMAULT_ADMIN_UI_PORT:-${ENV_UI_PORT:-3000}}"
+SIMAULT_MONGO_PORT="${SIMAULT_MONGO_PORT:-${ENV_MONGO_PORT:-27017}}"
+
+BASE_URL="${SIMAULT_URL:-http://127.0.0.1:${SIMAULT_PORT}}"
+MGMT_URL="${SIMAULT_MGMT_URL:-http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}}"
+ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://127.0.0.1:${SIMAULT_ADMIN_UI_PORT}}"
 
 [[ -n "${ADMIN_KEY}" ]] || { echo "error: VAULT_ADMIN_API_KEY missing in ${ENV_FILE}" >&2; exit 1; }
-AUDIENCE="${AUDIENCE:-http://localhost:8080}"
+AUDIENCE="${AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
 PRIMARY_DB="${PRIMARY_DB:-simault_system}"
 DEFAULT_DB="$(grep -E '^VAULT_TENANTS_DEFAULT_DATABASE=' "${ENV_FILE}" 2>/dev/null | head -1 | cut -d= -f2- || true)"
 DEFAULT_DB="${DEFAULT_DB:-default}"
@@ -98,7 +108,7 @@ pass "Management readiness is UP on isolated port (${MGMT_URL})"
 
 API_ACTUATOR_CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/actuator/health")"
 if [[ "${API_ACTUATOR_CODE}" == "200" ]]; then
-  fail "/actuator/health is exposed on the public API port ${BASE_URL} (expected isolated on 9090)"
+  fail "/actuator/health is exposed on the public API port ${BASE_URL} (expected isolated on ${SIMAULT_MANAGEMENT_PORT})"
 fi
 pass "Public API port (${BASE_URL}) does not expose /actuator/health (HTTP ${API_ACTUATOR_CODE})"
 
@@ -174,13 +184,13 @@ else
   if command -v openssl >/dev/null 2>&1; then
     KEY_PEM="${TMP_DIR}/agent.pem"
     PUB_PEM="${TMP_DIR}/agent-pub.pem"
-    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${KEY_PEM}" 2>/dev/null
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${KEY_PEM}" 2>/dev/null
     openssl pkey -in "${KEY_PEM}" -pubout -out "${PUB_PEM}" 2>/dev/null
     PUB_ESCAPED="$(awk '{printf "%s\\n", $0}' "${PUB_PEM}")"
     curl -fsS -X POST "${BASE_URL}/api/auth/register" \
       -H "Content-Type: application/json" \
       -d "{\"appId\":\"${DEMO_APP}\",\"registrationToken\":\"${REG_TOKEN}\",\"publicKey\":\"${PUB_ESCAPED}\"}" >/dev/null
-    pass "Registered RSA-2048 public key (private key stayed local)"
+    pass "Registered RSA-3072 public key (private key stayed local)"
 
     curl -fsS -X PUT "${BASE_URL}/api/admin/apps/${DEMO_APP}/secret" \
       -H "Content-Type: application/json" \
@@ -227,7 +237,7 @@ if [[ -n "${SIMAULT_BIN}" ]]; then
 elif command -v openssl >/dev/null 2>&1; then
   T_KEY_PEM="${TMP_DIR}/tenant-agent.pem"
   T_PUB_PEM="${TMP_DIR}/tenant-agent-pub.pem"
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${T_KEY_PEM}" 2>/dev/null
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${T_KEY_PEM}" 2>/dev/null
   openssl pkey -in "${T_KEY_PEM}" -pubout -out "${T_PUB_PEM}" 2>/dev/null
   T_PUB_ESCAPED="$(awk '{printf "%s\\n", $0}' "${T_PUB_PEM}")"
   curl -fsS -X POST "${BASE_URL}/api/auth/register" \
@@ -252,7 +262,7 @@ pass "Tenant admin key isolated from operator routes (HTTP ${CROSS_CODE})"
 
 if [[ "${LOCAL_MONGO}" == "true" ]] && command -v docker >/dev/null 2>&1; then
   # Verify MongoDB Enterprise edition, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
-  MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "
+  MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "
     const info = db.adminCommand({ buildInfo: 1 });
     const isEnterprise = Array.isArray(info.modules) && info.modules.includes('enterprise');
     if (!isEnterprise) { print('ERR:not-enterprise'); quit(1); }
