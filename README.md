@@ -14,11 +14,11 @@ Run Simault against your own **MongoDB Atlas M0 (Free Tier)** cluster — or an 
 git clone https://github.com/simault/releases.git simault-quickstart
 cd simault-quickstart/quickstart
 
-# Option 1 (Recommended): MongoDB Atlas M0 (or any MongoDB replica set)
-./quickstart.sh --mongodb-uri "mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority&maxPoolSize=20"
+# Option 1 (Default): Local launch with automatic MongoDB Enterprise 8.0 replica set container
+./quickstart.sh
 
-# Option 2: Zero-account offline trial (ephemeral local MongoDB 8.0 replica set)
-./quickstart.sh --local-mongo
+# Option 2: Connect to MongoDB Atlas (or any external MongoDB replica set with readWriteAnyDatabase)
+./quickstart.sh --mongodb-uri "mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority&maxPoolSize=20"
 
 # Run the 60-second end-to-end security verification
 ./verify-quickstart.sh
@@ -44,7 +44,7 @@ See **[quickstart/README.md](quickstart/README.md)** for full Atlas M0 setup ins
 Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and continuously hardened by a 5-stage Deep Checks pipeline (40 Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
 
 ```bash
-VERSION=0.1.0-beta.1
+VERSION=0.1.0-beta.2
 
 # Verify Cosign keyless signature on the container image
 cosign verify "ghcr.io/simault/simault:${VERSION}" \

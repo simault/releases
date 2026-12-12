@@ -1,11 +1,15 @@
-# Hardened Simault Quickstart Stack (Production Security Profile)
+# Hardened Simault Quickstart Stack (Production Security + Database-per-Tenant)
 #
-# Usage (recommended):
-#   ./quickstart.sh --mongodb-uri "mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/?retryWrites=true&w=majority&maxPoolSize=20"
-#   ./quickstart.sh --local-mongo
+# Usage:
+#   ./quickstart.sh                                  # Local launch: spins up MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh --mongodb-uri "mongodb+srv://..."# External MongoDB Atlas / replica set (needs readWriteAnyDatabase)
 #
-# Security defaults enforced:
+# Security & Tenancy defaults enforced:
 #   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
+#   - Database-per-tenant isolation: every tenant gets its own MongoDB database (default / <tenantId>)
+#     holding insert-only versioned collections (secrets, allowed_apps, access_policies, ...); the control
+#     plane and every tenant's audit trail (auth_events) live in simault_system
 #   - VAULT_SECURITY_KEY_CUSTODY=platform-secret (96-byte 0600 master key mounted read-only)
 #   - VAULT_AUTH_TOKEN_BINDING=required (X25519 / ECDH-P256 bound st2. tokens + E2E AES-256-GCM secrets)
 #   - VAULT_POLICY_DEFAULT_ALLOW=false (default-deny ABAC)
@@ -14,7 +18,7 @@
 
 services:
   simault:
-    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.1}}
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.2}}
     user: "${SIMAULT_CONTAINER_USER:-10001:0}"
     read_only: true
     security_opt:
@@ -37,7 +41,9 @@ services:
       VAULT_SECURITY_MASTER_KEY_PATH: /etc/simault/master-key
       VAULT_SECURITY_MASTER_KEY_CHECKS: strict
       VAULT_MONGODB_URI: ${VAULT_MONGODB_URI:?Set VAULT_MONGODB_URI via ./quickstart.sh}
-      VAULT_MONGODB_DATABASE: ${VAULT_MONGODB_DATABASE:-encryption_vault}
+      VAULT_MONGODB_DATABASE: ${VAULT_MONGODB_DATABASE:-simault_system}
+      VAULT_TENANTS_DEFAULT_DATABASE: ${VAULT_TENANTS_DEFAULT_DATABASE:-default}
+      VAULT_TENANTS_MULTI_TENANT: ${VAULT_TENANTS_MULTI_TENANT:-true}
       VAULT_ADMIN_API_KEY: ${VAULT_ADMIN_API_KEY:?Set VAULT_ADMIN_API_KEY via ./quickstart.sh}
       VAULT_AUDIT_SIGNING_KEY: ${VAULT_AUDIT_SIGNING_KEY:?Set VAULT_AUDIT_SIGNING_KEY via ./quickstart.sh}
       VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:8080}
@@ -57,7 +63,7 @@ services:
       - simault-net
 
   admin-ui:
-    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.1}}
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.2}}
     user: "10001:0"
     read_only: true
     security_opt:
@@ -70,7 +76,7 @@ services:
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       SIMAULT_BACKEND_URL: http://simault:8080
-      SIMAULT_MULTI_TENANT: ${SIMAULT_MULTI_TENANT:-false}
+      SIMAULT_MULTI_TENANT: ${SIMAULT_MULTI_TENANT:-true}
     depends_on:
       simault:
         condition: service_healthy
@@ -84,21 +90,15 @@ services:
     networks:
       - simault-net
 
-  # Optional offline single-node MongoDB 8.0 replica set (enabled only with `--local-mongo`)
+  # Local single-node MongoDB Enterprise 8.0 replica set (started automatically for local launches)
   mongodb:
-    image: mongo:8.0
+    image: ${SIMAULT_MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.0-ubi8}
     profiles: ["local-mongo"]
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
     volumes:
       - simault-mongo-data:/data/db
     healthcheck:
@@ -108,11 +108,11 @@ services:
           "mongosh",
           "--quiet",
           "--eval",
-          "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}).ok }"
+          "try { rs.status(); quit(rs.hello().isWritablePrimary ? 0 : 1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}); quit(1); }"
         ]
-      interval: 5s
+      interval: 3s
       timeout: 5s
-      retries: 20
+      retries: 30
       start_period: 5s
     restart: unless-stopped
     networks:

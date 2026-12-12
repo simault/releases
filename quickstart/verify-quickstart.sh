@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Simault 60-Second End-to-End Security Verification Walkthrough
+# Simault 60-Second End-to-End Security & Database-per-Tenant Verification
 #
 # Proves against a running quickstart stack:
 #   1. Management port isolation (9090 UP, 8080 refuses /actuator/health)
@@ -8,7 +8,12 @@
 #   4. Mandatory token binding (VAULT_AUTH_TOKEN_BINDING=required) + default-deny ABAC
 #   5. (When `simault` CLI is available) Full Ed25519 + X25519 bound st2. token,
 #      E2E AES-256-GCM sealed secret decryption via `simault run`, and `simault doctor`
-#   6. HMAC-SHA256 hash-chained audit trail verification (intact=true)
+#   6. Database-per-tenant isolation: creates a named tenant, stores a CSFLE secret inside
+#      its dedicated MongoDB database (<tenantId>) with clean unprefixed collections,
+#      verifies cross-tenant admin rejection, and (in local MongoDB Enterprise mode) directly
+#      verifies MongoDB Enterprise edition, dedicated tenant database, Binary(6) ciphertext,
+#      and absence of legacy t_<tenantId>__* collections in the primary database
+#   7. HMAC-SHA256 hash-chained audit trail verification (intact=true)
 #
 # Usage:
 #   ./verify-quickstart.sh [--keep-demo-app]
@@ -34,12 +39,17 @@ fi
 # Load local quickstart env without exporting secrets into subshells unnecessarily
 ADMIN_KEY="$(grep -E '^VAULT_ADMIN_API_KEY=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
 AUDIENCE="$(grep -E '^VAULT_AUTH_AUDIENCE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+LOCAL_MONGO="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+PRIMARY_DB="$(grep -E '^VAULT_MONGODB_DATABASE=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
 BASE_URL="${SIMAULT_URL:-http://127.0.0.1:8080}"
 MGMT_URL="${SIMAULT_MGMT_URL:-http://127.0.0.1:9090}"
 ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://127.0.0.1:3000}"
 
 [[ -n "${ADMIN_KEY}" ]] || { echo "error: VAULT_ADMIN_API_KEY missing in ${ENV_FILE}" >&2; exit 1; }
 AUDIENCE="${AUDIENCE:-http://localhost:8080}"
+PRIMARY_DB="${PRIMARY_DB:-simault_system}"
+DEFAULT_DB="$(grep -E '^VAULT_TENANTS_DEFAULT_DATABASE=' "${ENV_FILE}" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+DEFAULT_DB="${DEFAULT_DB:-default}"
 
 SIMAULT_BIN=""
 if [[ -x "${SCRIPT_DIR}/bin/simault" ]]; then
@@ -51,9 +61,20 @@ fi
 pass() { printf '  [PASS] %s\n' "$1"; }
 fail() { printf '  [FAIL] %s\n' "$1" >&2; exit 1; }
 
-DEMO_APP="quickstart-demo-$(date +%s)"
+TS_SUFFIX="$(date +%s)"
+DEMO_APP="quickstart-demo-${TS_SUFFIX}"
 DEMO_POLICY="quickstart-pol-${DEMO_APP}"
+DEMO_TENANT="qs${TS_SUFFIX}"
+DEMO_TENANT_APP="billing"
 TMP_DIR="$(mktemp -d)"
+
+compose_cmd() {
+  if docker compose version >/dev/null 2>&1; then
+    docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  else
+    docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  fi
+}
 
 cleanup() {
   rm -rf "${TMP_DIR}"
@@ -62,11 +83,13 @@ cleanup() {
       -H "X-ADMIN-KEY: ${ADMIN_KEY}" >/dev/null 2>&1 || true
     curl -fsS -X DELETE "${BASE_URL}/api/admin/apps/${DEMO_APP}" \
       -H "X-ADMIN-KEY: ${ADMIN_KEY}" >/dev/null 2>&1 || true
+    curl -fsS -X DELETE "${BASE_URL}/api/tenants/${DEMO_TENANT}" \
+      -H "X-ADMIN-KEY: ${ADMIN_KEY}" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
 
-echo "Running Simault 60-second security verification against ${BASE_URL}..."
+echo "Running Simault security & database-per-tenant verification against ${BASE_URL}..."
 
 # 1. Management port isolation
 MGMT_BODY="$(curl -fsS "${MGMT_URL}/actuator/health/readiness")" || fail "Management readiness endpoint unreachable at ${MGMT_URL}"
@@ -84,12 +107,6 @@ UI_BODY="$(curl -fsS "${ADMIN_UI_URL}/healthz")" || fail "Admin UI unreachable a
 echo "${UI_BODY}" | grep -q '"ok"' || fail "Unexpected Admin UI healthz response: ${UI_BODY}"
 pass "Admin UI is healthy at ${ADMIN_UI_URL}"
 
-# 3. Register app + inspect one-time token + store CSFLE-encrypted secret
-REG_RESP="$(curl -fsS -X POST "${BASE_URL}/api/admin/apps" \
-  -H "Content-Type: application/json" \
-  -H "X-ADMIN-KEY: ${ADMIN_KEY}" \
-  -d "{\"appId\":\"${DEMO_APP}\",\"description\":\"Quickstart verification app\",\"secretEngine\":\"stored\"}")"
-
 extract_json_field() {
   local json="$1"
   local field="$2"
@@ -101,6 +118,12 @@ extract_json_field() {
     printf '%s' "${json}" | sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
   fi
 }
+
+# 3. Register app + inspect one-time token + store CSFLE-encrypted secret (default tenant)
+REG_RESP="$(curl -fsS -X POST "${BASE_URL}/api/admin/apps" \
+  -H "Content-Type: application/json" \
+  -H "X-ADMIN-KEY: ${ADMIN_KEY}" \
+  -d "{\"appId\":\"${DEMO_APP}\",\"description\":\"Quickstart verification app\",\"secretEngine\":\"stored\"}")"
 
 REG_TOKEN="$(extract_json_field "${REG_RESP}" "registrationToken")"
 [[ -n "${REG_TOKEN}" ]] || fail "Failed to obtain registrationToken: ${REG_RESP}"
@@ -177,15 +200,102 @@ else
   fi
 fi
 
-# 5. Tamper-evident HMAC-SHA256 audit hash-chain verification
+# 5. Database-per-tenant isolation verification
+TENANT_RESP="$(curl -fsS -X POST "${BASE_URL}/api/tenants" \
+  -H "Content-Type: application/json" \
+  -H "X-ADMIN-KEY: ${ADMIN_KEY}" \
+  -d "{\"tenantId\":\"${DEMO_TENANT}\",\"name\":\"Quickstart Tenant\"}")"
+TENANT_ADMIN_KEY="$(extract_json_field "${TENANT_RESP}" "adminKey")"
+[[ -n "${TENANT_ADMIN_KEY}" ]] || fail "Failed to create demo tenant '${DEMO_TENANT}': ${TENANT_RESP}"
+TENANT_DB="${DEMO_TENANT}"
+pass "Created named tenant '${DEMO_TENANT}' (dedicated MongoDB database: '${TENANT_DB}')"
+
+TENANT_APP_RESP="$(curl -fsS -X POST "${BASE_URL}/api/t/${DEMO_TENANT}/admin/apps" \
+  -H "Content-Type: application/json" \
+  -H "X-ADMIN-KEY: ${TENANT_ADMIN_KEY}" \
+  -d "{\"appId\":\"${DEMO_TENANT_APP}\",\"description\":\"Tenant isolation verification app\",\"secretEngine\":\"stored\"}")"
+TENANT_REG_TOKEN="$(extract_json_field "${TENANT_APP_RESP}" "registrationToken")"
+[[ -n "${TENANT_REG_TOKEN}" ]] || fail "Failed to register app inside tenant '${DEMO_TENANT}': ${TENANT_APP_RESP}"
+
+TENANT_APP_ACTIVATED="false"
+if [[ -n "${SIMAULT_BIN}" ]]; then
+  "${SIMAULT_BIN}" --url "${BASE_URL}" --tenant "${DEMO_TENANT}" agent register \
+    --app "${DEMO_TENANT_APP}" \
+    --token "${TENANT_REG_TOKEN}" \
+    --out "${TMP_DIR}/tenant-agent.pem" >/dev/null
+  TENANT_APP_ACTIVATED="true"
+elif command -v openssl >/dev/null 2>&1; then
+  T_KEY_PEM="${TMP_DIR}/tenant-agent.pem"
+  T_PUB_PEM="${TMP_DIR}/tenant-agent-pub.pem"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${T_KEY_PEM}" 2>/dev/null
+  openssl pkey -in "${T_KEY_PEM}" -pubout -out "${T_PUB_PEM}" 2>/dev/null
+  T_PUB_ESCAPED="$(awk '{printf "%s\\n", $0}' "${T_PUB_PEM}")"
+  curl -fsS -X POST "${BASE_URL}/api/auth/register" \
+    -H "Content-Type: application/json" \
+    -d "{\"tenantId\":\"${DEMO_TENANT}\",\"appId\":\"${DEMO_TENANT_APP}\",\"registrationToken\":\"${TENANT_REG_TOKEN}\",\"publicKey\":\"${T_PUB_ESCAPED}\"}" >/dev/null
+  TENANT_APP_ACTIVATED="true"
+fi
+
+if [[ "${TENANT_APP_ACTIVATED}" == "true" ]]; then
+  curl -fsS -X PUT "${BASE_URL}/api/t/${DEMO_TENANT}/admin/apps/${DEMO_TENANT_APP}/secret" \
+    -H "Content-Type: application/json" \
+    -H "X-ADMIN-KEY: ${TENANT_ADMIN_KEY}" \
+    -d "{\"value\":\"tenant-csfle-secret-${DEMO_TENANT}\"}" >/dev/null
+  pass "Activated agent and stored CSFLE-encrypted secret inside named tenant '${DEMO_TENANT}'"
+fi
+
+# Tenant admin key must NOT be accepted on default-tenant operator routes
+CROSS_CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/admin/apps" \
+  -H "X-ADMIN-KEY: ${TENANT_ADMIN_KEY}")"
+[[ "${CROSS_CODE}" == "401" || "${CROSS_CODE}" == "403" ]] || fail "Tenant admin key was not rejected on operator route (HTTP ${CROSS_CODE})"
+pass "Tenant admin key isolated from operator routes (HTTP ${CROSS_CODE})"
+
+if [[ "${LOCAL_MONGO}" == "true" ]] && command -v docker >/dev/null 2>&1; then
+  # Verify MongoDB Enterprise edition, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
+  MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "
+    const info = db.adminCommand({ buildInfo: 1 });
+    const isEnterprise = Array.isArray(info.modules) && info.modules.includes('enterprise');
+    if (!isEnterprise) { print('ERR:not-enterprise'); quit(1); }
+    const dbs = db.adminCommand({ listDatabases: 1, nameOnly: true }).databases.map(d => d.name);
+    if (!dbs.includes('${TENANT_DB}')) { print('ERR:missing-tenant-db:' + dbs.join(',')); quit(1); }
+    const primaryColls = db.getSiblingDB('${PRIMARY_DB}').getCollectionNames();
+    const tenantData = primaryColls.filter(c => c.startsWith('t_') || ['secrets', 'allowed_apps'].includes(c));
+    if (tenantData.length > 0) { print('ERR:tenant-data-in-system-db:' + tenantData.join(',')); quit(1); }
+    if (!db.getSiblingDB('${DEFAULT_DB}').getCollectionNames().includes('secrets')) {
+      print('ERR:missing-default-tenant-db:${DEFAULT_DB}'); quit(1);
+    }
+    const tdb = db.getSiblingDB('${TENANT_DB}');
+    const tColls = tdb.getCollectionNames();
+    if (!tColls.includes('secrets') || !tColls.includes('allowed_apps') || tColls.includes('auth_events')) {
+      print('ERR:unexpected-tenant-colls:' + tColls.join(',')); quit(1);
+    }
+    const auditDoc = db.getSiblingDB('${PRIMARY_DB}').getCollection('auth_events')
+      .findOne({ tenantId: '${DEMO_TENANT}', appId: '${DEMO_TENANT_APP}' });
+    if (!auditDoc) { print('ERR:missing-central-audit-event'); quit(1); }
+    const appDoc = tdb.getCollection('allowed_apps').find({ appId: '${DEMO_TENANT_APP}' }).sort({ _v: -1 }).limit(1).toArray()[0];
+    if (!appDoc || appDoc.status !== 'ACTIVE') { print('ERR:missing-tenant-app:' + (appDoc ? appDoc.status : 'none')); quit(1); }
+    const secDoc = tdb.getCollection('secrets').find({ appId: '${DEMO_TENANT_APP}' }).sort({ _v: -1 }).limit(1).toArray()[0];
+    if (!secDoc || !secDoc.secret || secDoc.secret._bsontype !== 'Binary' || secDoc.secret.sub_type !== 6) {
+      print('ERR:secret-not-csfle-binary6'); quit(1);
+    }
+    print('OK:' + info.version + ':' + tColls.length);
+  " 2>/dev/null || true)"
+  if [[ "${MONGO_CHECK}" == OK:* ]]; then
+    pass "MongoDB Enterprise verified (${MONGO_CHECK#OK:}) — dedicated DB '${TENANT_DB}' with unprefixed collections & Binary(6) CSFLE secret"
+  else
+    fail "MongoDB Enterprise database-per-tenant check failed: ${MONGO_CHECK}"
+  fi
+fi
+
+# 6. Tamper-evident HMAC-SHA256 audit hash-chain verification
 AUDIT_RESP="$(curl -fsS "${BASE_URL}/api/admin/security-events/verify?days=1" \
   -H "X-ADMIN-KEY: ${ADMIN_KEY}")"
 echo "${AUDIT_RESP}" | grep -q '"intact":true' || fail "Audit hash-chain verification failed: ${AUDIT_RESP}"
 pass "HMAC-SHA256 hash-chained audit trail verified intact"
 
 echo ""
-echo "All security verification checks PASSED!"
+echo "All security & database-per-tenant verification checks PASSED!"
 if [[ "${KEEP_DEMO}" == "true" ]]; then
-  echo "Kept demo app '${DEMO_APP}' in MongoDB — open MongoDB Atlas Data Explorer on"
-  echo "encryption_vault.secrets to inspect its CSFLE Binary(6) ciphertext."
+  echo "Kept demo app '${DEMO_APP}' (${DEFAULT_DB}.secrets) and demo tenant '${DEMO_TENANT}' (${TENANT_DB}.secrets)"
+  echo "so you can inspect their BSON Binary(6) CSFLE ciphertext directly in MongoDB."
 fi

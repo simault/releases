@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Simault Trusted Beta Quickstart Launcher
+# Simault Quickstart Launcher (Database-per-Tenant + Full Production Security)
 #
 # Launches Simault with full production security intact (VAULT_ENVIRONMENT=production,
-# strict 96-byte 0600 local master key, 32-byte admin + HMAC audit signing keys,
-# required X25519/ECDH-P256 token binding, default-deny ABAC, isolated port 9090).
+# database-per-tenant isolation, strict 96-byte 0600 local master key, 32-byte admin +
+# HMAC audit signing keys, required X25519/ECDH-P256 token binding, default-deny ABAC,
+# isolated port 9090).
 #
 # Modes:
-#   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas M0 / external RS
-#   ./quickstart.sh --local-mongo                       Docker + ephemeral local MongoDB 8.0 RS
+#   ./quickstart.sh                                     Local launch: spins up MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh --local-mongo                       Explicit local MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas / external RS
 #   ./quickstart.sh --portable --mongodb-uri "..."      No-Docker portable bundle (Java 21 + Go bins)
 #   ./quickstart.sh --down                              Stop running quickstart stack
 #   ./quickstart.sh --reset                             Stop stack and remove generated local state
@@ -21,24 +23,27 @@ PID_DIR="${SECRETS_DIR}/pids"
 
 MODE="docker"
 LOCAL_MONGO="false"
+EXPLICIT_LOCAL_MONGO="false"
 MONGODB_URI=""
 ACTION="up"
-SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0-beta.1}"
+SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0-beta.2}"
 
 usage() {
   cat <<'EOF'
-Simault Beta Quickstart (Full Production Security)
+Simault Quickstart (Database-per-Tenant + Full Production Security)
 
 Usage:
-  ./quickstart.sh --mongodb-uri "<mongodb+srv://...>"  Start with MongoDB Atlas M0 (or any replica set)
-  ./quickstart.sh --local-mongo                        Start with an offline local MongoDB 8.0 replica set
+  ./quickstart.sh                                      Local launch with Docker MongoDB Enterprise 8.0 RS
+  ./quickstart.sh --local-mongo                        Explicitly launch with Docker MongoDB Enterprise 8.0 RS
+  ./quickstart.sh --mongodb-uri "<mongodb+srv://...>"  Start with MongoDB Atlas or any external replica set
+                                                       (DB user must have readWriteAnyDatabase for per-tenant DBs)
   ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without Docker using local simault.jar + Go binaries
   ./quickstart.sh --down                               Stop the running quickstart services
   ./quickstart.sh --reset                              Stop services and wipe ./.secrets, ./.env, and local DB volume
 
 Options:
-  --version <ver>     Release tag to run (default: 0.1.0-beta.1, or env SIMAULT_VERSION)
-  -h, --help          Show this help
+  --version <ver>             Release tag to run (default: 0.1.0-beta.2, or env SIMAULT_VERSION)
+  -h, --help                  Show this help
 EOF
 }
 
@@ -51,6 +56,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --local-mongo)
       LOCAL_MONGO="true"
+      EXPLICIT_LOCAL_MONGO="true"
       shift
       ;;
     --portable)
@@ -126,26 +132,36 @@ if [[ "${ACTION}" == "reset" ]]; then
 fi
 
 # Validate MongoDB selection
-if [[ "${LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
+if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
   echo "error: --local-mongo uses Docker. For --portable, pass --mongodb-uri \"mongodb+srv://...\"." >&2
   exit 2
 fi
 
-if [[ "${LOCAL_MONGO}" == "true" ]]; then
+if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" ]]; then
+  LOCAL_MONGO="true"
   MONGODB_URI="mongodb://mongodb:27017/?replicaSet=rs0"
 elif [[ -z "${MONGODB_URI}" ]]; then
   if [[ -f "${ENV_FILE}" ]]; then
     # Reuse previously configured URI from .env
     MONGODB_URI="$(grep -E '^VAULT_MONGODB_URI=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+    PREV_LOCAL="$(grep -E '^SIMAULT_LOCAL_MONGO=' "${ENV_FILE}" | head -1 | cut -d= -f2- || true)"
+    if [[ "${PREV_LOCAL}" == "true" || "${MONGODB_URI}" == mongodb://mongodb:* ]]; then
+      LOCAL_MONGO="true"
+    fi
   fi
   if [[ -z "${MONGODB_URI}" ]]; then
-    echo "error: pass --mongodb-uri \"mongodb+srv://...\" (Atlas M0 / replica set) or --local-mongo." >&2
-    echo "Run './quickstart.sh --help' for examples." >&2
-    exit 2
+    if [[ "${MODE}" == "portable" ]]; then
+      echo "error: --portable requires --mongodb-uri \"mongodb+srv://...\" (or run Docker mode with ./quickstart.sh for local MongoDB Enterprise)." >&2
+      exit 2
+    fi
+    # Default local launch: spin up local MongoDB Enterprise 8.0 replica set container
+    LOCAL_MONGO="true"
+    MONGODB_URI="mongodb://mongodb:27017/?replicaSet=rs0"
+    echo "No --mongodb-uri provided: launching local MongoDB Enterprise 8.0 replica set container."
   fi
 fi
 
-# Validate URI scheme & tune Atlas M0 pool size if omitted
+# Validate URI scheme & tune Atlas pool size if omitted
 if [[ "${MONGODB_URI}" != mongodb://* && "${MONGODB_URI}" != mongodb+srv://* ]]; then
   echo "error: --mongodb-uri must start with mongodb:// or mongodb+srv://" >&2
   exit 2
@@ -157,7 +173,7 @@ if [[ "${MONGODB_URI}" == mongodb+srv://* && "${MONGODB_URI}" != *maxPoolSize=* 
   else
     MONGODB_URI="${MONGODB_URI}?retryWrites=true&w=majority&maxPoolSize=20"
   fi
-  echo "Note: appended maxPoolSize=20 to Atlas SRV URI to stay well under Atlas M0 connection limits."
+  echo "Note: appended maxPoolSize=20 to Atlas SRV URI to stay well under Atlas connection limits."
 fi
 
 # Prepare secrets directory with strict permissions (never committed)
@@ -204,21 +220,34 @@ fi
 
 ADMIN_KEY="${VAULT_ADMIN_API_KEY:-${EXISTING_ADMIN_KEY:-$(rand_hex32)}}"
 AUDIT_KEY="${VAULT_AUDIT_SIGNING_KEY:-${EXISTING_AUDIT_KEY:-$(rand_hex32)}}"
+PRIMARY_DB="${VAULT_MONGODB_DATABASE:-simault_system}"
 
-cat > "${ENV_FILE}" <<EOF
-# Generated locally by quickstart.sh — never commit this file.
-SIMAULT_VERSION=${SIMAULT_VERSION}
-SIMAULT_CONTAINER_USER=${CONTAINER_USER}
-SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST:-127.0.0.1}
-VAULT_MONGODB_URI=${MONGODB_URI}
-VAULT_MONGODB_DATABASE=${VAULT_MONGODB_DATABASE:-encryption_vault}
-VAULT_ADMIN_API_KEY=${ADMIN_KEY}
-VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}
-VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:8080}
-VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}
-VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}
-VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}
-EOF
+{
+  echo "# Generated locally by quickstart.sh — never commit this file."
+  echo "SIMAULT_VERSION=${SIMAULT_VERSION}"
+  if [[ -n "${SIMAULT_IMAGE:-}" ]]; then
+    echo "SIMAULT_IMAGE=${SIMAULT_IMAGE}"
+  fi
+  if [[ -n "${SIMAULT_ADMIN_UI_IMAGE:-}" ]]; then
+    echo "SIMAULT_ADMIN_UI_IMAGE=${SIMAULT_ADMIN_UI_IMAGE}"
+  fi
+  if [[ -n "${SIMAULT_MONGO_IMAGE:-}" ]]; then
+    echo "SIMAULT_MONGO_IMAGE=${SIMAULT_MONGO_IMAGE}"
+  fi
+  echo "SIMAULT_LOCAL_MONGO=${LOCAL_MONGO}"
+  echo "SIMAULT_CONTAINER_USER=${CONTAINER_USER}"
+  echo "SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST:-127.0.0.1}"
+  echo "VAULT_MONGODB_URI=${MONGODB_URI}"
+  echo "VAULT_MONGODB_DATABASE=${PRIMARY_DB}"
+  echo "VAULT_TENANTS_MULTI_TENANT=${VAULT_TENANTS_MULTI_TENANT:-true}"
+  echo "SIMAULT_MULTI_TENANT=${SIMAULT_MULTI_TENANT:-true}"
+  echo "VAULT_ADMIN_API_KEY=${ADMIN_KEY}"
+  echo "VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}"
+  echo "VAULT_AUTH_AUDIENCE=${VAULT_AUTH_AUDIENCE:-http://localhost:8080}"
+  echo "VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}"
+  echo "VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}"
+  echo "VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}"
+} > "${ENV_FILE}"
 chmod 0600 "${ENV_FILE}"
 
 wait_for_ready() {
@@ -241,23 +270,32 @@ if [[ "${MODE}" == "docker" ]]; then
     exit 1
   fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
-    echo "Starting local MongoDB 8.0 replica set..."
+    echo "Starting local MongoDB Enterprise 8.0 replica set..."
     compose_cmd --profile local-mongo up -d mongodb
-    echo "Waiting for MongoDB replica set rs0 to initialize..."
-    for _ in $(seq 1 30); do
-      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "rs.hello().isWritablePrimary" 2>/dev/null | grep -q "true"; then
+    echo "Waiting for MongoDB Enterprise replica set rs0 to elect primary..."
+    MONGO_READY="false"
+    for _ in $(seq 1 45); do
+      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --eval "try { rs.status(); quit(rs.hello().isWritablePrimary ? 0 : 1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}); quit(1); }" >/dev/null 2>&1; then
+        MONGO_READY="true"
         break
       fi
       sleep 1
     done
+    if [[ "${MONGO_READY}" != "true" ]]; then
+      echo "error: MongoDB Enterprise replica set rs0 did not become primary in time." >&2
+      compose_cmd --profile local-mongo logs --tail 60 mongodb >&2 || true
+      exit 1
+    fi
   fi
-  echo "Starting Simault (${SIMAULT_VERSION}) and Admin UI in production security mode..."
+  echo "Starting Simault (${SIMAULT_IMAGE:-${SIMAULT_VERSION}}) and Admin UI in production security + database-per-tenant mode..."
   compose_cmd up -d simault admin-ui
   if ! wait_for_ready "http://127.0.0.1:9090/actuator/health/readiness" "Simault" 60; then
     echo "--- Recent Simault logs ---" >&2
     compose_cmd logs --tail 60 simault >&2 || true
     echo "" >&2
-    echo "Hint for MongoDB Atlas M0: ensure your database user has readWrite on BOTH 'encryption' and 'encryption_vault' (or readWriteAnyDatabase) and your IP is in Atlas Network Access." >&2
+    if [[ "${LOCAL_MONGO}" != "true" ]]; then
+      echo "Hint for MongoDB Atlas / external RS: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create per-tenant <tenantId> databases alongside 'encryption' and '${PRIMARY_DB}') and your IP in Network Access." >&2
+    fi
     exit 1
   fi
   wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 30
@@ -272,7 +310,7 @@ else
   stop_portable
   mkdir -p "${SECRETS_DIR}/logs"
 
-  echo "Starting Simault (portable Java 21) in production security mode..."
+  echo "Starting Simault (portable Java 21) in production security + database-per-tenant mode..."
   (
     set -a
     # shellcheck source=/dev/null
@@ -302,25 +340,33 @@ else
     export PORT=3000
     export HOSTNAME="${SIMAULT_BIND_HOST:-127.0.0.1}"
     export SIMAULT_BACKEND_URL="http://127.0.0.1:8080"
+    export SIMAULT_MULTI_TENANT="${SIMAULT_MULTI_TENANT:-true}"
     nohup "${ADMIN_UI_BIN}" > "${SECRETS_DIR}/logs/admin-ui.log" 2>&1 &
     echo $! > "${PID_DIR}/admin-ui.pid"
   )
   wait_for_ready "http://127.0.0.1:3000/healthz" "Admin UI" 20
 fi
 
+MONGO_SUMMARY="External MongoDB (${PRIMARY_DB})"
+if [[ "${LOCAL_MONGO}" == "true" ]]; then
+  MONGO_SUMMARY="Local MongoDB Enterprise 8.0 RS (container: mongodb)"
+fi
+
 cat <<EOF
 
 ====================================================================
-Simault Beta is UP (VAULT_ENVIRONMENT=production, CSFLE active)
+Simault is UP (production security + database-per-tenant isolation)
 ====================================================================
   API URL:          http://127.0.0.1:8080
   Admin UI:         http://127.0.0.1:3000
   Management Port:  http://127.0.0.1:9090/actuator/health (isolated)
+  MongoDB:          ${MONGO_SUMMARY}
+  Tenant Databases: <tenantId> (unprefixed collections)
   Master Key:       ${MASTER_KEY_FILE} (96 bytes, strict mode)
   Admin API Key:    stored in ${ENV_FILE} (VAULT_ADMIN_API_KEY)
 
 Next steps:
-  1. Run the 60-second end-to-end security verification:
+  1. Run the end-to-end security & database-per-tenant verification:
        ./verify-quickstart.sh
   2. Open the Admin UI at http://127.0.0.1:3000 and sign in with
      VAULT_ADMIN_API_KEY from ${ENV_FILE}.
