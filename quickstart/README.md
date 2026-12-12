@@ -1,13 +1,14 @@
 # Simault Quickstart (Database-per-Tenant + Full Production Security)
 
-Run **Simault** locally in under 2 minutes with an automatic **MongoDB Enterprise 8.0** replica set container — or connect to your own **MongoDB Atlas** / external replica set — with **database-per-tenant isolation** and **every production security guardrail enabled by default**:
+Run **Simault** locally in under 2 minutes with an automatic **MongoDB Community 8.0** replica set container — or connect to your own **MongoDB Atlas** / external replica set — with **database-per-tenant isolation** and **every production security guardrail enabled by default**:
 
 | Control | Enforced Default in Quickstart |
 | :--- | :--- |
 | **Deployment Mode** | `VAULT_ENVIRONMENT=production` (strict key, replica-set & emulator checks) |
 | **Multi-Tenant Isolation** | **Database-per-tenant**: every tenant gets its own MongoDB database named after its `tenantId` (the default tenant's is `default`) holding `secrets`, `allowed_apps`, `access_policies`, ...; the control plane and every tenant's audit trail (`auth_events`) live in the system database `simault_system`, which holds no tenant's data |
-| **Local Database** | Official **MongoDB Enterprise Server 8.0** (`mongodb/mongodb-enterprise-server:8.0-ubi8`, non-root, single-node `rs0` replica set) |
-| **Encryption at Rest** | Explicit **MongoDB CSFLE** (`AEAD_AES_256_CBC_HMAC_SHA_512-Random`) with one DEK per tenant in `encryption.__keyVault` |
+| **Local Database** | Official **MongoDB Community Server 8.0** (`mongo:8.0`, non-root UID `999:999`, single-node `rs0` replica set; **non-FIPS 140-3**) |
+| **Encryption at Rest** | Explicit **MongoDB CSFLE** (`AEAD_AES_256_CBC_HMAC_SHA_512-Random`) with one DEK per tenant in `encryption.__keyVault` (works natively on MongoDB Community and Atlas M0 — no `mongocryptd` or `crypt_shared` required) |
+| **FIPS 140-3 Support** | **Not supported in local quickstart** (`mongo:8.0` and standard Temurin JRE images do not include FIPS 140-3 validated modules). For FIPS 140-3 deployments (`vault.crypto.fips=true`), use **Simault Enterprise** (Red Hat UBI 9 FIPS images) with a **Bring-Your-Own (BYO) MongoDB Enterprise** or FIPS-enabled external cluster |
 | **Master Key** | Auto-generated fresh per-machine **96-byte `0600` local key** (`key-custody=platform-secret`, never shipped in binaries) |
 | **Token Binding & E2E Sealing** | `VAULT_AUTH_TOKEN_BINDING=required` (`X25519` / `ECDH-P256` + `X-AGENT-PROOF` + `AES-256-GCM` sealed secrets) |
 | **Authorization** | `VAULT_POLICY_DEFAULT_ALLOW=false` (default-deny ABAC policies) |
@@ -48,9 +49,9 @@ cosign verify-blob SHA256SUMS.txt \
 
 ---
 
-## Lane 1 (Default): Local Launch with MongoDB Enterprise 8.0 Container
+## Lane 1 (Default): Local Launch with MongoDB Community 8.0 Container
 
-Works identically on **macOS (Apple Silicon / Intel)**, **Linux (`amd64` / `arm64`)**, and **Windows (Docker Desktop / WSL2)** — zero external accounts required:
+Works identically on **macOS (Apple Silicon / Intel)**, **Linux (`amd64` / `arm64`)**, and **Windows (Docker Desktop / WSL2)** — zero external accounts or commercial database licenses required:
 
 ```bash
 chmod +x quickstart.sh verify-quickstart.sh
@@ -58,9 +59,11 @@ chmod +x quickstart.sh verify-quickstart.sh
 ```
 
 What this starts automatically:
-1. **`mongodb`** (`mongodb/mongodb-enterprise-server:8.0-ubi8`) — non-root MongoDB Enterprise 8.0 single-node replica set (`rs0`) with persistent Docker volume `simault-mongo-data`.
+1. **`mongodb`** (`mongo:8.0`) — non-root **MongoDB Community Server 8.0** single-node replica set (`rs0`) with persistent Docker volume `simault-mongo-data`. Simault uses **Explicit MongoDB CSFLE**, so full client-side encryption works natively on MongoDB Community Edition.
 2. **`simault`** — hardened API + Explicit CSFLE engine in production security mode + database-per-tenant isolation (`127.0.0.1:8080`, isolated management on `127.0.0.1:9090`).
 3. **`admin-ui`** — multi-tenant Admin UI (`127.0.0.1:3000`).
+
+> **Non-FIPS 140-3 Notice:** The local quickstart bundles **MongoDB Community Server 8.0** (`mongo:8.0`) and standard non-FIPS container images. It does **not** provide FIPS 140-3 validated cryptography (`vault.crypto.fips=true` is not supported in this local stack). For FIPS 140-3 validated deployments (such as regulated environments or Red Hat OpenShift with `fips: true`), deploy **Simault Enterprise** (Red Hat UBI 9 FIPS images + OpenShift Operator) with a **Bring-Your-Own (BYO)** FIPS-configured **MongoDB Enterprise** replica set or external cluster licensed directly from MongoDB, Inc. See [`docs/crypto-inventory.md`](../../docs/crypto-inventory.md) for FIPS 140-3 details.
 
 On first run, `quickstart.sh` creates `./.secrets/master-key.txt` (96 random bytes, mode `0600`) and `./.env` (fresh 32-byte `VAULT_ADMIN_API_KEY` and `VAULT_AUDIT_SIGNING_KEY`). Neither file is ever committed.
 
@@ -74,7 +77,7 @@ All ports are configurable in [`simault.conf`](./simault.conf) (or pass `--confi
 | `SIMAULT_PORT` | `8080` | Simault API server port |
 | `SIMAULT_MANAGEMENT_PORT` | `9090` | Isolated management/actuator port (always `127.0.0.1`) |
 | `SIMAULT_ADMIN_UI_PORT` | `3000` | Admin UI HTTP port |
-| `SIMAULT_MONGO_PORT` | `27017` | Local MongoDB Enterprise server port (ignored for MongoDB Atlas `mongodb+srv://...`, whose port is fixed by Atlas SRV DNS) |
+| `SIMAULT_MONGO_PORT` | `27017` | Local MongoDB Community 8.0 server port (ignored for MongoDB Atlas `mongodb+srv://...`, whose port is fixed by Atlas SRV DNS) |
 
 Both `./quickstart.sh` (Docker and `--portable`) and `./verify-quickstart.sh` automatically read these ports.
 
@@ -128,8 +131,16 @@ Pass `--keep-demo-app` to leave the demo tenant and app in MongoDB so you can in
 # Stop services (preserves ./.secrets/master-key.txt, ./.env, and local MongoDB volume)
 ./quickstart.sh --down
 
-# Stop services AND remove ./.secrets, ./.env, and local MongoDB Enterprise volume
+# Stop services AND remove ./.secrets, ./.env, and local MongoDB volume
 ./quickstart.sh --reset
 ```
 
 This build installs fresh only. If a quickstart from an earlier build left data in the local MongoDB volume, Simault refuses to start and says so: run `./quickstart.sh --reset` first.
+
+---
+
+## Licensing & Third-Party Acknowledgments
+
+- **Simault License (`Apache-2.0`):** Simault core (server, Admin UI, CLI, Helm charts, quickstart, and client SDKs) is open-source software licensed under the [Apache License, Version 2.0](../../LICENSE).
+- **MongoDB®:** The default local container uses **MongoDB Community Server 8.0** (`mongo:8.0`), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). **MongoDB Enterprise Advanced** and **MongoDB Atlas** require separate commercial subscriptions or cloud terms directly from MongoDB, Inc. (Simault Enterprise follows a **BYO MongoDB Enterprise** model and does not bundle or sublicense MongoDB Enterprise).
+- **Red Hat® OpenShift® & UBI:** Running Simault Enterprise on Red Hat OpenShift requires your own valid Red Hat subscription under the [Red Hat Enterprise Agreement](https://www.redhat.com/en/about/agreements); Red Hat Universal Base Images (UBI) are governed by the [Red Hat UBI EULA](https://www.redhat.com/en/about/red-hat-end-user-license-agreements#UBI).

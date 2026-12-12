@@ -7,8 +7,8 @@
 # isolated port 9090).
 #
 # Modes:
-#   ./quickstart.sh                                     Local launch: spins up MongoDB Enterprise 8.0 RS
-#   ./quickstart.sh --local-mongo                       Explicit local MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh                                     Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh --local-mongo                       Explicit local MongoDB Community 8.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas / external RS
 #   ./quickstart.sh --portable --mongodb-uri "..."      No-Docker portable bundle (Java 21 + Go bins)
 #   ./quickstart.sh --config /path/to/simault.conf      Use custom port config file (default: ./simault.conf)
@@ -36,8 +36,8 @@ usage() {
 Simault Quickstart (Database-per-Tenant + Full Production Security)
 
 Usage:
-  ./quickstart.sh                                      Local launch with Docker MongoDB Enterprise 8.0 RS
-  ./quickstart.sh --local-mongo                        Explicitly launch with Docker MongoDB Enterprise 8.0 RS
+  ./quickstart.sh                                      Local launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
+  ./quickstart.sh --local-mongo                        Explicitly launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
   ./quickstart.sh --mongodb-uri "<mongodb+srv://...>"  Start with MongoDB Atlas or any external replica set
                                                        (DB user must have readWriteAnyDatabase for per-tenant DBs)
   ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without Docker using local simault.jar + Go binaries
@@ -220,13 +220,13 @@ elif [[ -z "${MONGODB_URI}" ]]; then
   fi
   if [[ -z "${MONGODB_URI}" ]]; then
     if [[ "${MODE}" == "portable" ]]; then
-      echo "error: --portable requires --mongodb-uri \"mongodb+srv://...\" (or run Docker mode with ./quickstart.sh for local MongoDB Enterprise)." >&2
+      echo "error: --portable requires --mongodb-uri \"mongodb+srv://...\" (or run Docker mode with ./quickstart.sh for local MongoDB Community)." >&2
       exit 2
     fi
-    # Default local launch: spin up local MongoDB Enterprise 8.0 replica set container
+    # Default local launch: spin up local MongoDB Community 8.0 replica set container (non-FIPS 140-3)
     LOCAL_MONGO="true"
     MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
-    echo "No --mongodb-uri provided: launching local MongoDB Enterprise 8.0 replica set container on port ${SIMAULT_MONGO_PORT}."
+    echo "No --mongodb-uri provided: launching local MongoDB Community 8.0 replica set container on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)."
   fi
 fi
 
@@ -310,6 +310,9 @@ PRIMARY_DB="${VAULT_MONGODB_DATABASE:-simault_system}"
   if [[ -n "${SIMAULT_MONGO_IMAGE:-}" ]]; then
     echo "SIMAULT_MONGO_IMAGE=${SIMAULT_MONGO_IMAGE}"
   fi
+  if [[ -n "${SIMAULT_MONGO_USER:-}" ]]; then
+    echo "SIMAULT_MONGO_USER=${SIMAULT_MONGO_USER}"
+  fi
   echo "SIMAULT_LOCAL_MONGO=${LOCAL_MONGO}"
   echo "SIMAULT_CONTAINER_USER=${CONTAINER_USER}"
   echo "SIMAULT_BIND_HOST=${SIMAULT_BIND_HOST}"
@@ -350,9 +353,9 @@ if [[ "${MODE}" == "docker" ]]; then
     exit 1
   fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
-    echo "Starting local MongoDB Enterprise 8.0 replica set on port ${SIMAULT_MONGO_PORT}..."
+    echo "Starting local MongoDB Community 8.0 replica set on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)..."
     compose_cmd --profile local-mongo up -d mongodb
-    echo "Waiting for MongoDB Enterprise replica set rs0 to elect primary..."
+    echo "Waiting for MongoDB replica set rs0 to elect primary..."
     MONGO_READY="false"
     for _ in $(seq 1 45); do
       if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "try { rs.status(); if (rs.hello().isWritablePrimary) quit(0); const c = rs.conf(); if (c.members.length === 1 && c.members[0].host !== 'mongodb:${SIMAULT_MONGO_PORT}') { c.members[0].host = 'mongodb:${SIMAULT_MONGO_PORT}'; rs.reconfig(c, {force: true}); } quit(1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:${SIMAULT_MONGO_PORT}'}]}); quit(1); }" >/dev/null 2>&1; then
@@ -362,7 +365,7 @@ if [[ "${MODE}" == "docker" ]]; then
       sleep 1
     done
     if [[ "${MONGO_READY}" != "true" ]]; then
-      echo "error: MongoDB Enterprise replica set rs0 did not become primary in time." >&2
+      echo "error: MongoDB replica set rs0 did not become primary in time." >&2
       compose_cmd --profile local-mongo logs --tail 60 mongodb >&2 || true
       exit 1
     fi
@@ -430,7 +433,7 @@ fi
 
 MONGO_SUMMARY="External MongoDB (${PRIMARY_DB})"
 if [[ "${LOCAL_MONGO}" == "true" ]]; then
-  MONGO_SUMMARY="Local MongoDB Enterprise 8.0 RS (127.0.0.1:${SIMAULT_MONGO_PORT}, container: mongodb)"
+  MONGO_SUMMARY="Local MongoDB Community 8.0 RS (127.0.0.1:${SIMAULT_MONGO_PORT}, container: mongodb, non-FIPS 140-3)"
 fi
 
 cat <<EOF

@@ -10,8 +10,8 @@
 #      E2E AES-256-GCM sealed secret decryption via `simault run`, and `simault doctor`
 #   6. Database-per-tenant isolation: creates a named tenant, stores a CSFLE secret inside
 #      its dedicated MongoDB database (<tenantId>) with clean unprefixed collections,
-#      verifies cross-tenant admin rejection, and (in local MongoDB Enterprise mode) directly
-#      verifies MongoDB Enterprise edition, dedicated tenant database, Binary(6) ciphertext,
+#      verifies cross-tenant admin rejection, and (in local MongoDB mode) directly
+#      verifies MongoDB edition/version, dedicated tenant database, Binary(6) ciphertext,
 #      and absence of legacy t_<tenantId>__* collections in the primary database
 #   7. HMAC-SHA256 hash-chained audit trail verification (intact=true)
 #
@@ -261,11 +261,10 @@ CROSS_CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/admin/apps
 pass "Tenant admin key isolated from operator routes (HTTP ${CROSS_CODE})"
 
 if [[ "${LOCAL_MONGO}" == "true" ]] && command -v docker >/dev/null 2>&1; then
-  # Verify MongoDB Enterprise edition, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
+  # Verify local MongoDB edition/version, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
   MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "
     const info = db.adminCommand({ buildInfo: 1 });
-    const isEnterprise = Array.isArray(info.modules) && info.modules.includes('enterprise');
-    if (!isEnterprise) { print('ERR:not-enterprise'); quit(1); }
+    const edition = (Array.isArray(info.modules) && info.modules.includes('enterprise')) ? 'Enterprise' : 'Community';
     const dbs = db.adminCommand({ listDatabases: 1, nameOnly: true }).databases.map(d => d.name);
     if (!dbs.includes('${TENANT_DB}')) { print('ERR:missing-tenant-db:' + dbs.join(',')); quit(1); }
     const primaryColls = db.getSiblingDB('${PRIMARY_DB}').getCollectionNames();
@@ -288,12 +287,12 @@ if [[ "${LOCAL_MONGO}" == "true" ]] && command -v docker >/dev/null 2>&1; then
     if (!secDoc || !secDoc.secret || secDoc.secret._bsontype !== 'Binary' || secDoc.secret.sub_type !== 6) {
       print('ERR:secret-not-csfle-binary6'); quit(1);
     }
-    print('OK:' + info.version + ':' + tColls.length);
+    print('OK:' + edition + ' ' + info.version + ':' + tColls.length);
   " 2>/dev/null || true)"
   if [[ "${MONGO_CHECK}" == OK:* ]]; then
-    pass "MongoDB Enterprise verified (${MONGO_CHECK#OK:}) — dedicated DB '${TENANT_DB}' with unprefixed collections & Binary(6) CSFLE secret"
+    pass "MongoDB ${MONGO_CHECK#OK:} verified — dedicated DB '${TENANT_DB}' with unprefixed collections & Binary(6) CSFLE secret"
   else
-    fail "MongoDB Enterprise database-per-tenant check failed: ${MONGO_CHECK}"
+    fail "Local MongoDB database-per-tenant check failed: ${MONGO_CHECK}"
   fi
 fi
 

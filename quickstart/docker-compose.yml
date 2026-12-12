@@ -1,8 +1,8 @@
 # Hardened Simault Quickstart Stack (Production Security + Database-per-Tenant)
 #
 # Usage:
-#   ./quickstart.sh                                  # Local launch: spins up MongoDB Enterprise 8.0 RS
-#   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Enterprise 8.0 RS
+#   ./quickstart.sh                                  # Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Community 8.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --mongodb-uri "mongodb+srv://..."# External MongoDB Atlas / replica set (needs readWriteAnyDatabase)
 #   ./quickstart.sh --config /path/to/simault.conf   # Use custom port configuration file
 #
@@ -10,7 +10,7 @@
 #   SIMAULT_PORT            (default: 8080)  - Simault API server port
 #   SIMAULT_MANAGEMENT_PORT (default: 9090)  - Isolated management / actuator port (127.0.0.1 only)
 #   SIMAULT_ADMIN_UI_PORT   (default: 3000)  - Admin UI port
-#   SIMAULT_MONGO_PORT      (default: 27017) - Local MongoDB Enterprise port (ignored for Atlas SRV)
+#   SIMAULT_MONGO_PORT      (default: 27017) - Local MongoDB Community port (ignored for Atlas SRV)
 #
 # Security & Tenancy defaults enforced:
 #   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
@@ -98,10 +98,12 @@ services:
     networks:
       - simault-net
 
-  # Local single-node MongoDB Enterprise 8.0 replica set (started automatically for local launches).
+  # Local single-node MongoDB Community 8.0 replica set (started automatically for local launches).
+  # Supports Simault Explicit CSFLE and database-per-tenant isolation out of the box (non-FIPS 140-3).
   # Runs on SIMAULT_MONGO_PORT (default 27017); ignored when connecting to MongoDB Atlas (fixed SRV port).
   mongodb:
-    image: ${SIMAULT_MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.0-ubi8}
+    image: ${SIMAULT_MONGO_IMAGE:-mongo:8.0}
+    user: "${SIMAULT_MONGO_USER:-999:999}"
     profiles: ["local-mongo"]
     command: ["mongod", "--replSet", "rs0", "--port", "${SIMAULT_MONGO_PORT:-27017}", "--bind_ip_all"]
     ports:
