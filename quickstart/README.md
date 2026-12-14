@@ -23,7 +23,7 @@ Run **Simault Core (OSS)** (`Apache-2.0`, `vault.edition=core`) locally in under
 Every release artifact is built exclusively in GitHub Actions (`release.yml`) — never on a developer laptop — and signed with **Cosign keyless OIDC** (recorded in the public Sigstore Rekor transparency log) alongside a **CycloneDX SBOM**:
 
 ```bash
-VERSION=0.1.0-beta.2
+VERSION=0.1.0-beta.3
 
 # 1. Verify keyless OIDC Cosign signatures on the container images
 cosign verify "ghcr.io/simault/simault:${VERSION}" \

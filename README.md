@@ -47,7 +47,7 @@ See **[quickstart/README.md](quickstart/README.md)** for full self-managed Mongo
 Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and continuously hardened by a 5-stage Deep Checks pipeline (Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
 
 ```bash
-VERSION=<release-version> # e.g., 0.1.0-beta.3 (see Releases for the latest Simault Core OSS tag)
+VERSION=0.1.0-beta.3
 
 # Verify Cosign keyless signature on the container image
 cosign verify "ghcr.io/simault/simault:${VERSION}" \

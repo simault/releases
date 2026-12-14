@@ -26,7 +26,7 @@
 
 services:
   simault:
-    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.2}}
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.3}}
     user: "${SIMAULT_CONTAINER_USER:-10001:0}"
     read_only: true
     security_opt:
@@ -73,7 +73,7 @@ services:
       - simault-net
 
   admin-ui:
-    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.2}}
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.3}}
     user: "10001:0"
     read_only: true
     security_opt:
