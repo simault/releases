@@ -2,7 +2,7 @@
 
 Simault Core (OSS) (`Apache-2.0`, `vault.edition=core`) is a secrets service, so its own security posture matters more than most. This document describes the controls that exist today in Simault Core (OSS), the gaps we know about, and how to report a vulnerability.
 
-Simault Core (OSS) is in public beta (latest release `v0.1.0-beta.2`; `main` builds as `1.0.0-SNAPSHOT`). It has not had an independent security review. Review the gaps listed below before using it to protect production secrets.
+Simault Core (OSS) is in public beta (`main` builds as `1.0.0-SNAPSHOT`). It has not had an independent security review. Review the gaps listed below before using it to protect production secrets.
 
 ## 🛡️ Security Architecture
 
@@ -125,13 +125,12 @@ The following are generally considered out of scope for security reports:
 
 ## 📦 Supported Versions
 
-No stable version has been released. Security fixes go to `main` and into the next beta release; earlier betas are not patched.
+No stable version has been released. Security fixes go to `main` and into the next Simault Core (OSS) release; earlier betas (`v0.1.0-beta.1`, `v0.1.0-beta.2`) have been retired and removed.
 
 | Version | Supported | Notes |
 | :--- | :--- | :--- |
-| `main` (`1.0.0-SNAPSHOT`) | ✅ | Development |
-| `0.1.0-beta.2` | ✅ | Latest public beta |
-| `0.1.0-beta.1` | ❌ | Superseded; its data layout is not read by later builds |
+| `main` (`1.0.0-SNAPSHOT`) | ✅ | Active Simault Core (OSS) development |
+| `v0.1.0-beta.1` / `v0.1.0-beta.2` | ❌ | Retired (pre-OSS split; removed from releases) |
 
 ---
 
