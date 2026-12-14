@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Simault Quickstart Launcher (Database-per-Tenant + Full Production Security)
+# Simault Core (OSS) Quickstart Launcher (Database-per-Tenant + Full Production Security)
 #
-# Launches Simault with full production security intact (VAULT_ENVIRONMENT=production,
-# database-per-tenant isolation, strict 96-byte 0600 local master key, 32-byte admin +
-# HMAC audit signing keys, required X25519/ECDH-P256 token binding, default-deny ABAC,
-# isolated port 9090).
+# Launches Simault Core (OSS) with full production security intact (VAULT_EDITION=core,
+# VAULT_ENVIRONMENT=production, database-per-tenant isolation, strict 96-byte 0600 local
+# master key, 32-byte admin + HMAC audit signing keys, required X25519MLKEM768/X25519/ECDH-P256
+# token binding, default-deny ABAC, isolated port 9090).
 #
 # Modes:
 #   ./quickstart.sh                                     Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --local-mongo                       Explicit local MongoDB Community 8.0 RS (non-FIPS 140-3)
-#   ./quickstart.sh --mongodb-uri "mongodb+srv://..."   Docker + MongoDB Atlas / external RS
-#   ./quickstart.sh --portable --mongodb-uri "..."      No-Docker portable bundle (Java 21 + Go bins)
+#   ./quickstart.sh --mongodb-uri "mongodb://..."       Containers + your own self-managed replica set
+#   ./quickstart.sh --portable --mongodb-uri "..."      No containers: portable bundle (Java 21 + Go bins)
+#
+# Docker or Podman: the first one running, or SIMAULT_CONTAINER_ENGINE=docker|podman.
+# Simault Core (OSS) targets MongoDB Community or any self-managed MongoDB replica set.
 #   ./quickstart.sh --config /path/to/simault.conf      Use custom port config file (default: ./simault.conf)
 #   ./quickstart.sh --down                              Stop running quickstart stack
 #   ./quickstart.sh --reset                             Stop stack and remove generated local state
@@ -38,7 +41,7 @@ Simault Quickstart (Database-per-Tenant + Full Production Security)
 Usage:
   ./quickstart.sh                                      Local launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
   ./quickstart.sh --local-mongo                        Explicitly launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
-  ./quickstart.sh --mongodb-uri "<mongodb+srv://...>"  Start with MongoDB Atlas or any external replica set
+  ./quickstart.sh --mongodb-uri "<mongodb://...>"      Start with your own self-managed replica set
                                                        (DB user must have readWriteAnyDatabase for per-tenant DBs)
   ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without Docker using local simault.jar + Go binaries
   ./quickstart.sh --down                               Stop the running quickstart services
@@ -232,13 +235,31 @@ if [[ "${SIMAULT_PORT}" == "${SIMAULT_MANAGEMENT_PORT}" || "${SIMAULT_PORT}" == 
   exit 2
 fi
 
+# Container engine: SIMAULT_CONTAINER_ENGINE=docker|podman, or the first of them that is running.
+container_engine() {
+  case "${SIMAULT_CONTAINER_ENGINE:-}" in
+    docker|podman) echo "${SIMAULT_CONTAINER_ENGINE}"; return ;;
+    "") ;;
+    *) echo "error: SIMAULT_CONTAINER_ENGINE must be docker or podman" >&2; exit 2 ;;
+  esac
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    echo docker
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    echo podman
+  fi
+}
+
 compose_cmd() {
-  if docker compose version >/dev/null 2>&1; then
+  local engine
+  engine="$(container_engine)"
+  if [[ "${engine}" == "podman" ]]; then
+    podman compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  elif [[ "${engine}" == "docker" ]] && docker compose version >/dev/null 2>&1; then
     docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
-  elif command -v docker-compose >/dev/null 2>&1; then
+  elif [[ "${engine}" == "docker" ]] && command -v docker-compose >/dev/null 2>&1; then
     docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
   else
-    echo "error: Docker Compose is required for Docker mode (or use --portable with Java 21)." >&2
+    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 21)." >&2
     exit 1
   fi
 }
@@ -287,7 +308,8 @@ stop_portable() {
         sleep 0.2
       done
     fi
-    for pidfile in "${pidfiles[@]}"; do
+    # ${a[@]+...}: an empty array is "unbound" to bash 3.2 (macOS) under set -u
+    for pidfile in ${pidfiles[@]+"${pidfiles[@]}"}; do
       rm -f "${pidfile}"
     done
   fi
@@ -295,7 +317,7 @@ stop_portable() {
 
 if [[ "${ACTION}" == "down" ]]; then
   stop_portable
-  if [[ -f "${ENV_FILE}" ]] && command -v docker >/dev/null 2>&1; then
+  if [[ -f "${ENV_FILE}" && -n "$(container_engine)" ]]; then
     compose_cmd --profile local-mongo down || true
   fi
   echo "Simault quickstart stopped."
@@ -304,7 +326,7 @@ fi
 
 if [[ "${ACTION}" == "reset" ]]; then
   stop_portable
-  if [[ -f "${ENV_FILE}" ]] && command -v docker >/dev/null 2>&1; then
+  if [[ -f "${ENV_FILE}" && -n "$(container_engine)" ]]; then
     compose_cmd --profile local-mongo down -v || true
   fi
   rm -rf "${SECRETS_DIR}" "${ENV_FILE}"
@@ -314,7 +336,7 @@ fi
 
 # Validate MongoDB selection
 if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
-  echo "error: --local-mongo uses Docker. For --portable, pass --mongodb-uri \"mongodb+srv://...\"." >&2
+  echo "error: --local-mongo runs MongoDB in a container. For --portable, pass --mongodb-uri \"mongodb://...\" (your own self-managed replica set)." >&2
   exit 2
 fi
 
@@ -334,7 +356,7 @@ elif [[ -z "${MONGODB_URI}" ]]; then
   fi
   if [[ -z "${MONGODB_URI}" ]]; then
     if [[ "${MODE}" == "portable" ]]; then
-      echo "error: --portable requires --mongodb-uri \"mongodb+srv://...\" (or run Docker mode with ./quickstart.sh for local MongoDB Community)." >&2
+      echo "error: --portable requires --mongodb-uri \"mongodb://...\" (or run ./quickstart.sh with Docker or Podman for local MongoDB Community)." >&2
       exit 2
     fi
     # Default local launch: spin up local MongoDB Community 8.0 replica set container (non-FIPS 140-3)
@@ -351,19 +373,14 @@ if [[ "${LOCAL_MONGO}" == "true" ]]; then
   fi
 fi
 
-# Validate URI scheme & tune Atlas pool size if omitted
+# Validate the URI scheme. mongodb+srv:// stays accepted for self-managed clusters published in DNS.
 if [[ "${MONGODB_URI}" != mongodb://* && "${MONGODB_URI}" != mongodb+srv://* ]]; then
   echo "error: --mongodb-uri must start with mongodb:// or mongodb+srv://" >&2
   exit 2
 fi
-
-if [[ "${MONGODB_URI}" == mongodb+srv://* && "${MONGODB_URI}" != *maxPoolSize=* ]]; then
-  if [[ "${MONGODB_URI}" == *\?* ]]; then
-    MONGODB_URI="${MONGODB_URI}&maxPoolSize=20"
-  else
-    MONGODB_URI="${MONGODB_URI}?retryWrites=true&w=majority&maxPoolSize=20"
-  fi
-  echo "Note: appended maxPoolSize=20 to Atlas SRV URI to stay well under Atlas connection limits."
+if [[ "${MONGODB_URI}" == *.mongodb.net* ]]; then
+  echo "warning: this looks like a MongoDB Atlas URI. Simault Core (OSS) targets MongoDB Community or" >&2
+  echo "         a self-managed MongoDB replica set and refuses MongoDB Atlas in production mode." >&2
 fi
 
 # Prepare secrets directory with strict permissions (never committed)
@@ -471,8 +488,8 @@ wait_for_ready() {
 }
 
 if [[ "${MODE}" == "docker" ]]; then
-  if ! docker info >/dev/null 2>&1; then
-    echo "error: Docker daemon is not running (start Docker Desktop / OrbStack / Colima, or use --portable with Java 21)." >&2
+  if [[ -z "$(container_engine)" ]]; then
+    echo "error: neither Docker nor Podman is running (start Docker Desktop, OrbStack, Colima or 'podman machine start', or use --portable with Java 21)." >&2
     exit 1
   fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
@@ -500,7 +517,7 @@ if [[ "${MODE}" == "docker" ]]; then
     compose_cmd logs --tail 60 simault >&2 || true
     echo "" >&2
     if [[ "${LOCAL_MONGO}" != "true" ]]; then
-      echo "Hint for MongoDB Atlas / external RS: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create per-tenant <tenantId> databases alongside 'encryption' and '${PRIMARY_DB}') and your IP in Network Access." >&2
+      echo "Hint for your own replica set: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create per-tenant <tenantId> databases alongside 'encryption' and '${PRIMARY_DB}'), and Simault must be able to reach the cluster." >&2
     fi
     exit 1
   fi
@@ -519,6 +536,7 @@ else
   echo "Starting Simault (portable Java 21) in production security + database-per-tenant mode..."
   (
     load_env_file "${ENV_FILE}"
+    export VAULT_EDITION=core
     export VAULT_ENVIRONMENT=production
     export VAULT_SECURITY_KMS_PROVIDER=local
     export VAULT_SECURITY_KEY_CUSTODY=platform-secret

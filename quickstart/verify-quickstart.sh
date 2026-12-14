@@ -180,11 +180,32 @@ DEMO_TENANT="qs${TS_SUFFIX}"
 DEMO_TENANT_APP="billing"
 TMP_DIR="$(mktemp -d)"
 
+# Container engine: SIMAULT_CONTAINER_ENGINE=docker|podman, or the first of them that is running.
+container_engine() {
+  case "${SIMAULT_CONTAINER_ENGINE:-}" in
+    docker|podman) echo "${SIMAULT_CONTAINER_ENGINE}"; return ;;
+    "") ;;
+    *) echo "error: SIMAULT_CONTAINER_ENGINE must be docker or podman" >&2; exit 2 ;;
+  esac
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    echo docker
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    echo podman
+  fi
+}
+
 compose_cmd() {
-  if docker compose version >/dev/null 2>&1; then
+  local engine
+  engine="$(container_engine)"
+  if [[ "${engine}" == "podman" ]]; then
+    podman compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  elif [[ "${engine}" == "docker" ]] && docker compose version >/dev/null 2>&1; then
     docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
-  else
+  elif [[ "${engine}" == "docker" ]] && command -v docker-compose >/dev/null 2>&1; then
     docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+  else
+    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 21)." >&2
+    exit 1
   fi
 }
 
@@ -362,7 +383,7 @@ CROSS_CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/admin/apps
 [[ "${CROSS_CODE}" == "401" || "${CROSS_CODE}" == "403" ]] || fail "Tenant admin key was not rejected on operator route (HTTP ${CROSS_CODE})"
 pass "Tenant admin key isolated from operator routes (HTTP ${CROSS_CODE})"
 
-if [[ "${LOCAL_MONGO}" == "true" ]] && command -v docker >/dev/null 2>&1; then
+if [[ "${LOCAL_MONGO}" == "true" && -n "$(container_engine)" ]]; then
   # Verify local MongoDB edition/version, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
   MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "
     const info = db.adminCommand({ buildInfo: 1 });
