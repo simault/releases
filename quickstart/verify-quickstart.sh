@@ -159,9 +159,14 @@ ADMIN_UI_URL="${SIMAULT_ADMIN_UI_URL:-http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PO
 
 [[ -n "${ADMIN_KEY}" ]] || { echo "error: VAULT_ADMIN_API_KEY missing in ${ENV_FILE}" >&2; exit 1; }
 AUDIENCE="${AUDIENCE:-http://localhost:${SIMAULT_PORT}}"
-PRIMARY_DB="${PRIMARY_DB:-simault_system}"
-DEFAULT_DB="$(read_env_key "${ENV_FILE}" "VAULT_TENANTS_DEFAULT_DATABASE")"
-DEFAULT_DB="${DEFAULT_DB:-default}"
+DB_PREFIX="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_DATABASE_PREFIX")"
+DB_PREFIX="${DB_PREFIX:-simault}"
+PRIMARY_DB="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_SYSTEM_DATABASE")"
+[[ -n "${PRIMARY_DB}" ]] || PRIMARY_DB="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_DATABASE")"
+PRIMARY_DB="${PRIMARY_DB:-${DB_PREFIX}_system}"
+DEFAULT_DB="$(read_env_key "${ENV_FILE}" "VAULT_MONGODB_DEFAULT_TENANT_DATABASE")"
+[[ -n "${DEFAULT_DB}" ]] || DEFAULT_DB="$(read_env_key "${ENV_FILE}" "VAULT_TENANTS_DEFAULT_DATABASE")"
+DEFAULT_DB="${DEFAULT_DB:-${DB_PREFIX}_t_default}"
 
 SIMAULT_BIN=""
 if [[ -x "${SCRIPT_DIR}/bin/simault" ]]; then
@@ -340,7 +345,7 @@ TENANT_RESP="$(curl -fsS -X POST "${BASE_URL}/api/tenants" \
   -d "{\"tenantId\":\"${DEMO_TENANT}\",\"name\":\"Quickstart Tenant\"}")"
 TENANT_ADMIN_KEY="$(extract_json_field "${TENANT_RESP}" "adminKey")"
 [[ -n "${TENANT_ADMIN_KEY}" ]] || fail "Failed to create demo tenant '${DEMO_TENANT}': ${TENANT_RESP}"
-TENANT_DB="${DEMO_TENANT}"
+TENANT_DB="${DB_PREFIX}_t_${DEMO_TENANT//-/_}"
 pass "Created named tenant '${DEMO_TENANT}' (dedicated MongoDB database: '${TENANT_DB}')"
 
 TENANT_APP_RESP="$(curl -fsS -X POST "${BASE_URL}/api/t/${DEMO_TENANT}/admin/apps" \
@@ -391,23 +396,23 @@ if [[ "${LOCAL_MONGO}" == "true" && -n "$(container_engine)" ]]; then
     const dbs = db.adminCommand({ listDatabases: 1, nameOnly: true }).databases.map(d => d.name);
     if (!dbs.includes('${TENANT_DB}')) { print('ERR:missing-tenant-db:' + dbs.join(',')); quit(1); }
     const primaryColls = db.getSiblingDB('${PRIMARY_DB}').getCollectionNames();
-    const tenantData = primaryColls.filter(c => c.startsWith('t_') || ['secrets', 'allowed_apps'].includes(c));
+    const tenantData = primaryColls.filter(c => c.startsWith('t_') || ['secrets', 'apps', 'allowed_apps'].includes(c));
     if (tenantData.length > 0) { print('ERR:tenant-data-in-system-db:' + tenantData.join(',')); quit(1); }
     if (!db.getSiblingDB('${DEFAULT_DB}').getCollectionNames().includes('secrets')) {
       print('ERR:missing-default-tenant-db:${DEFAULT_DB}'); quit(1);
     }
     const tdb = db.getSiblingDB('${TENANT_DB}');
     const tColls = tdb.getCollectionNames();
-    if (!tColls.includes('secrets') || !tColls.includes('allowed_apps') || tColls.includes('auth_events')) {
+    if (!tColls.includes('secrets') || !tColls.includes('apps') || tColls.includes('audit_events') || tColls.includes('auth_events')) {
       print('ERR:unexpected-tenant-colls:' + tColls.join(',')); quit(1);
     }
-    const auditDoc = db.getSiblingDB('${PRIMARY_DB}').getCollection('auth_events')
+    const auditDoc = db.getSiblingDB('${PRIMARY_DB}').getCollection('audit_events')
       .findOne({ tenantId: '${DEMO_TENANT}', appId: '${DEMO_TENANT_APP}' });
     if (!auditDoc) { print('ERR:missing-central-audit-event'); quit(1); }
-    const appDoc = tdb.getCollection('allowed_apps').find({ appId: '${DEMO_TENANT_APP}' }).sort({ _v: -1 }).limit(1).toArray()[0];
+    const appDoc = tdb.getCollection('apps').find({ appId: '${DEMO_TENANT_APP}' }).sort({ _v: -1 }).limit(1).toArray()[0];
     if (!appDoc || appDoc.status !== 'ACTIVE') { print('ERR:missing-tenant-app:' + (appDoc ? appDoc.status : 'none')); quit(1); }
     const secDoc = tdb.getCollection('secrets').find({ appId: '${DEMO_TENANT_APP}' }).sort({ _v: -1 }).limit(1).toArray()[0];
-    if (!secDoc || !secDoc.secret || secDoc.secret._bsontype !== 'Binary' || secDoc.secret.sub_type !== 6) {
+    if (!secDoc || !secDoc.secretValue || secDoc.secretValue._bsontype !== 'Binary' || secDoc.secretValue.sub_type !== 6) {
       print('ERR:secret-not-csfle-binary6'); quit(1);
     }
     print('OK:' + edition + ' ' + info.version + ':' + tColls.length);

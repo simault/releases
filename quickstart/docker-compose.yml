@@ -1,4 +1,4 @@
-# Hardened Simault Core (OSS) Quickstart Stack (Production Security + Database-per-Tenant)
+# Hardened Simault Core Quickstart Stack (Production Security + Database-per-Tenant)
 #
 # Usage:
 #   ./quickstart.sh                                  # Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
@@ -13,20 +13,19 @@
 #   SIMAULT_MONGO_PORT      (default: 27017) - Local MongoDB Community port (ignored with --mongodb-uri)
 #
 # Security & Tenancy defaults enforced:
-#   - VAULT_EDITION=core (Simault Core OSS, Apache-2.0, local master keys + MongoDB Community)
+#   - VAULT_EDITION=core (Simault Core, MITNC-1.0, local master keys + MongoDB Community)
 #   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
-#   - Database-per-tenant isolation: every tenant gets its own MongoDB database (default / <tenantId>)
-#     holding insert-only versioned collections (secrets, allowed_apps, access_policies, ...); the control
-#     plane and every tenant's audit trail (auth_events) live in simault_system
+#   - Database-per-tenant isolation: every tenant gets its own MongoDB database (<prefix>_t_default / <prefix>_t_<tenantId>)
+#     holding insert-only versioned collections (secrets, apps, access_policies, ...); the control
+#     plane and every tenant's audit trail (audit_events) live in <prefix>_system
 #   - VAULT_SECURITY_KEY_CUSTODY=platform-secret (96-byte 0600 master key mounted read-only)
-#   - VAULT_AUTH_TOKEN_BINDING=required (X25519MLKEM768 / X25519 / ECDH-P256 bound tokens + E2E AES-256-GCM secrets)
-#   - VAULT_POLICY_DEFAULT_ALLOW=false (default-deny ABAC)
+#   - Mandatory token binding (X25519MLKEM768 / X25519 / ECDH-P256 + E2E AES-256-GCM secrets) and default-deny ABAC
 #   - MANAGEMENT_SERVER_PORT bound strictly to 127.0.0.1
 #   - Read-only root filesystems, cap_drop: ALL, no-new-privileges, non-root UID
 
 services:
   simault:
-    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0-beta.3}}
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0}}
     user: "${SIMAULT_CONTAINER_USER:-10001:0}"
     read_only: true
     security_opt:
@@ -51,15 +50,13 @@ services:
       VAULT_SECURITY_MASTER_KEY_PATH: /etc/simault/master-key
       VAULT_SECURITY_MASTER_KEY_CHECKS: strict
       VAULT_MONGODB_URI: ${VAULT_MONGODB_URI:?Set VAULT_MONGODB_URI via ./quickstart.sh}
-      VAULT_MONGODB_DATABASE: ${VAULT_MONGODB_DATABASE:-simault_system}
-      VAULT_TENANTS_DEFAULT_DATABASE: ${VAULT_TENANTS_DEFAULT_DATABASE:-default}
+      VAULT_MONGODB_DATABASE_PREFIX: ${VAULT_MONGODB_DATABASE_PREFIX:-simault}
+      VAULT_MONGODB_SYSTEM_DATABASE: ${VAULT_MONGODB_SYSTEM_DATABASE:-simault_system}
+      VAULT_MONGODB_DEFAULT_TENANT_DATABASE: ${VAULT_MONGODB_DEFAULT_TENANT_DATABASE:-simault_t_default}
       VAULT_TENANTS_MULTI_TENANT: ${VAULT_TENANTS_MULTI_TENANT:-true}
       VAULT_ADMIN_API_KEY: ${VAULT_ADMIN_API_KEY:?Set VAULT_ADMIN_API_KEY via ./quickstart.sh}
       VAULT_AUDIT_SIGNING_KEY: ${VAULT_AUDIT_SIGNING_KEY:?Set VAULT_AUDIT_SIGNING_KEY via ./quickstart.sh}
       VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT:-8080}}
-      VAULT_AUTH_TOKEN_BINDING: ${VAULT_AUTH_TOKEN_BINDING:-required}
-      VAULT_POLICY_DEFAULT_ALLOW: ${VAULT_POLICY_DEFAULT_ALLOW:-false}
-      VAULT_MCP_ENABLED: ${VAULT_MCP_ENABLED:-false}
       MANAGEMENT_SERVER_PORT: "${SIMAULT_MANAGEMENT_PORT:-9090}"
       SIMAULT_LOG_DIR: /app/logs
     healthcheck:
@@ -73,7 +70,7 @@ services:
       - simault-net
 
   admin-ui:
-    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0-beta.3}}
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0}}
     user: "10001:0"
     read_only: true
     security_opt:

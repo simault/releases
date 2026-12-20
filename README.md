@@ -1,14 +1,14 @@
-# 🔐 Simault® Core (OSS) — Public Releases & Quickstart
+# 🔐 Simault® Core — Public Releases & Quickstart
 
 > **Validate every agent, every session.** *Your IdP validates who started the process. Simault cryptographically validates every agent across the entire session — and never exposes a raw secret to an AI runtime.*
 
-This repository is the **public distribution hub** for **Simault Core (OSS)** (`Apache-2.0`, `vault.edition=core`) beta & production releases, signed container images, standalone CLI/portable bundles, and quickstart guides targeting **MongoDB Community Server 8.0** and self-managed MongoDB replica sets.
+This repository is the **public distribution hub** for **Simault Core** (`MITNC-1.0`, `vault.edition=core`) releases, signed container images, standalone CLI/portable bundles, and quickstart guides targeting **MongoDB Community Server 8.0** and self-managed MongoDB replica sets.
 
 ---
 
 ## 🚀 2-Minute Quickstart (Full Production Security)
 
-Run **Simault Core (OSS)** locally with an automatic **MongoDB Community 8.0** replica set container (Docker or Podman) — or connect to your own self-managed MongoDB replica set — with **every production guardrail enabled by default** (`VAULT_EDITION=core`, `VAULT_ENVIRONMENT=production`, explicit MongoDB CSFLE with local 96-byte master-key custody, mandatory `X25519MLKEM768` / `X25519` / `ECDH-P256` token binding + `AES-256-GCM` E2E sealed secrets, default-deny ABAC, HMAC-SHA256 hash-chained audit logs, isolated port `9090`, and read-only `cap_drop: ALL` containers):
+Run **Simault Core** locally with an automatic **MongoDB Community 8.0** replica set container (Docker or Podman) — or connect to your own self-managed MongoDB replica set — with **every production guardrail enabled by default** (`VAULT_EDITION=core`, `VAULT_ENVIRONMENT=production`, explicit MongoDB CSFLE with local 96-byte master-key custody, mandatory `X25519MLKEM768` / `X25519` / `ECDH-P256` token binding + `AES-256-GCM` E2E sealed secrets, default-deny ABAC, HMAC-SHA256 hash-chained audit logs, isolated port `9090`, and read-only `cap_drop: ALL` containers):
 
 ```bash
 git clone https://github.com/simault/releases.git simault-quickstart
@@ -24,13 +24,13 @@ cd simault-quickstart/quickstart
 ./verify-quickstart.sh
 ```
 
-> **Non-FIPS 140-3 Notice:** The Simault Core (OSS) quickstart uses **MongoDB Community Server 8.0 (`mongo:8.0`)** and standard Temurin JRE container images with full client-side Explicit CSFLE, and is **not FIPS 140-3 validated**.
+> **Non-FIPS 140-3 Notice:** The Simault Core quickstart uses **MongoDB Community Server 8.0 (`mongo:8.0`)** and standard Temurin JRE container images with full client-side Explicit CSFLE, and is **not FIPS 140-3 validated**.
 
 See **[quickstart/README.md](quickstart/README.md)** for full self-managed MongoDB setup instructions, custom port configuration (`simault.conf`), Admin UI login (`http://127.0.0.1:3000`), and the no-Docker portable bundle guide.
 
 ---
 
-## 📦 Distribution Channels (Simault Core OSS)
+## 📦 Distribution Channels (Simault Core)
 
 | Artifact | Location |
 | :--- | :--- |
@@ -47,7 +47,7 @@ See **[quickstart/README.md](quickstart/README.md)** for full self-managed Mongo
 Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and continuously hardened by a 5-stage Deep Checks pipeline (Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
 
 ```bash
-VERSION=0.1.0-beta.3
+VERSION=0.1.0
 
 # Verify Cosign keyless signature on the container image
 cosign verify "ghcr.io/simault/simault:${VERSION}" \
@@ -64,5 +64,5 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed "ghcr.io/simault/simault:$
 
 - **Security vulnerability disclosure:** See [SECURITY.MD](SECURITY.MD).
 - **Beta feedback & bug reports:** Open an issue in [simault/releases/issues](https://github.com/simault/releases/issues).
-- **License:** [Apache-2.0](LICENSE) (**Simault Core OSS**: server, Admin UI, CLI, Helm chart, quickstart, and client SDKs).
+- **License:** [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`; **Simault Core**: server, Admin UI, CLI, Helm chart, quickstart, and client SDKs).
 - **Third-Party Licensing Notice:** The default local quickstart uses **MongoDB Community Server 8.0** (`mongo:8.0`, non-FIPS 140-3), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.

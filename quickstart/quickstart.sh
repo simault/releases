@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Simault Core (OSS) Quickstart Launcher (Database-per-Tenant + Full Production Security)
+# Simault Core Quickstart Launcher (Database-per-Tenant + Full Production Security)
 #
-# Launches Simault Core (OSS) with full production security intact (VAULT_EDITION=core,
+# Launches Simault Core with full production security intact (VAULT_EDITION=core,
 # VAULT_ENVIRONMENT=production, database-per-tenant isolation, strict 96-byte 0600 local
 # master key, 32-byte admin + HMAC audit signing keys, required X25519MLKEM768/X25519/ECDH-P256
 # token binding, default-deny ABAC, isolated port 9090).
@@ -13,7 +13,7 @@
 #   ./quickstart.sh --portable --mongodb-uri "..."      No containers: portable bundle (Java 21 + Go bins)
 #
 # Docker or Podman: the first one running, or SIMAULT_CONTAINER_ENGINE=docker|podman.
-# Simault Core (OSS) targets MongoDB Community or any self-managed MongoDB replica set.
+# Simault Core targets MongoDB Community or any self-managed MongoDB replica set.
 #   ./quickstart.sh --config /path/to/simault.conf      Use custom port config file (default: ./simault.conf)
 #   ./quickstart.sh --down                              Stop running quickstart stack
 #   ./quickstart.sh --reset                             Stop stack and remove generated local state
@@ -32,7 +32,7 @@ LOCAL_MONGO="false"
 EXPLICIT_LOCAL_MONGO="false"
 MONGODB_URI=""
 ACTION="up"
-SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0-beta.3}"
+SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0}"
 
 usage() {
   cat <<'EOF'
@@ -49,7 +49,7 @@ Usage:
 
 Options:
   --config <file>             Port/server config file (default: ./simault.conf, or env SIMAULT_CONFIG_FILE)
-  --version <ver>             Release tag to run (default: 0.1.0-beta.3, or env SIMAULT_VERSION)
+  --version <ver>             Release tag to run (default: 0.1.0, or env SIMAULT_VERSION)
   -h, --help                  Show this help
 EOF
 }
@@ -379,7 +379,7 @@ if [[ "${MONGODB_URI}" != mongodb://* && "${MONGODB_URI}" != mongodb+srv://* ]];
   exit 2
 fi
 if [[ "${MONGODB_URI}" == *.mongodb.net* ]]; then
-  echo "warning: this looks like a MongoDB Atlas URI. Simault Core (OSS) targets MongoDB Community or" >&2
+  echo "warning: this looks like a MongoDB Atlas URI. Simault Core targets MongoDB Community or" >&2
   echo "         a self-managed MongoDB replica set and refuses MongoDB Atlas in production mode." >&2
 fi
 
@@ -461,15 +461,14 @@ validate_no_newlines "VAULT_AUTH_AUDIENCE" "${AUTH_AUDIENCE}"
   echo "SIMAULT_ADMIN_UI_PORT=${SIMAULT_ADMIN_UI_PORT}"
   echo "SIMAULT_MONGO_PORT=${SIMAULT_MONGO_PORT}"
   echo "VAULT_MONGODB_URI=${MONGODB_URI}"
-  echo "VAULT_MONGODB_DATABASE=${PRIMARY_DB}"
+  echo "VAULT_MONGODB_DATABASE_PREFIX=${VAULT_MONGODB_DATABASE_PREFIX:-simault}"
+  echo "VAULT_MONGODB_SYSTEM_DATABASE=${PRIMARY_DB}"
+  echo "VAULT_MONGODB_DEFAULT_TENANT_DATABASE=${VAULT_MONGODB_DEFAULT_TENANT_DATABASE:-simault_t_default}"
   echo "VAULT_TENANTS_MULTI_TENANT=${VAULT_TENANTS_MULTI_TENANT:-true}"
   echo "SIMAULT_MULTI_TENANT=${SIMAULT_MULTI_TENANT:-true}"
   echo "VAULT_ADMIN_API_KEY=${ADMIN_KEY}"
   echo "VAULT_AUDIT_SIGNING_KEY=${AUDIT_KEY}"
   echo "VAULT_AUTH_AUDIENCE=${AUTH_AUDIENCE}"
-  echo "VAULT_AUTH_TOKEN_BINDING=${VAULT_AUTH_TOKEN_BINDING:-required}"
-  echo "VAULT_POLICY_DEFAULT_ALLOW=${VAULT_POLICY_DEFAULT_ALLOW:-false}"
-  echo "VAULT_MCP_ENABLED=${VAULT_MCP_ENABLED:-false}"
 } > "${ENV_FILE}"
 chmod 0600 "${ENV_FILE}"
 

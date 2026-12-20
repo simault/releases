@@ -1,14 +1,14 @@
-# Simault Core (OSS) Quickstart (Database-per-Tenant + Full Production Security)
+# Simault Core Quickstart (Database-per-Tenant + Full Production Security)
 
-Run **Simault Core (OSS)** (`Apache-2.0`, `vault.edition=core`) locally in under 2 minutes with an automatic **MongoDB Community 8.0** replica set container — or connect to your own self-managed replica set — with **database-per-tenant isolation** and **every production security guardrail enabled by default**:
+Run **Simault Core** (`MITNC-1.0`, `vault.edition=core`) locally in under 2 minutes with an automatic **MongoDB Community 8.0** replica set container — or connect to your own self-managed replica set — with **database-per-tenant isolation** and **every production security guardrail enabled by default**:
 
 | Control | Enforced Default in Quickstart |
 | :--- | :--- |
-| **Edition & Mode** | `VAULT_EDITION=core` (`Apache-2.0` OSS) + `VAULT_ENVIRONMENT=production` (strict key, replica-set & emulator checks) |
+| **Edition & Mode** | `VAULT_EDITION=core` (`MITNC-1.0`) + `VAULT_ENVIRONMENT=production` (strict key, replica-set & emulator checks) |
 | **Multi-Tenant Isolation** | **Database-per-tenant**: every tenant gets its own MongoDB database named after its `tenantId` (the default tenant's is `default`) holding `secrets`, `allowed_apps`, `access_policies`, ...; the control plane and every tenant's audit trail (`auth_events`) live in the system database `simault_system`, which holds no tenant's data |
 | **Local Database** | Official **MongoDB Community Server 8.0** (`mongo:8.0`, non-root UID `999:999`, single-node `rs0` replica set; **non-FIPS 140-3**) |
 | **Encryption at Rest** | Explicit **MongoDB CSFLE** (`AEAD_AES_256_CBC_HMAC_SHA_512-Random`) with one DEK per tenant in `encryption.__keyVault` (works natively on MongoDB Community — no `mongocryptd` or `crypt_shared` required) |
-| **FIPS 140-3 Support** | **Not included in Simault Core (OSS) quickstart** (`mongo:8.0` and standard Temurin JRE images do not include FIPS 140-3 validated modules) |
+| **FIPS 140-3 Support** | **Not included in Simault Core quickstart** (`mongo:8.0` and standard Temurin JRE images do not include FIPS 140-3 validated modules) |
 | **Master Key** | Auto-generated fresh per-machine **96-byte `0600` local key** (`key-custody=platform-secret`, never shipped in binaries) |
 | **Token Binding & E2E Sealing** | `VAULT_AUTH_TOKEN_BINDING=required` (`X25519MLKEM768` / `X25519` / `ECDH-P256` + `X-AGENT-PROOF` + `AES-256-GCM` sealed secrets) |
 | **Authorization** | `VAULT_POLICY_DEFAULT_ALLOW=false` (default-deny ABAC policies) |
@@ -23,7 +23,7 @@ Run **Simault Core (OSS)** (`Apache-2.0`, `vault.edition=core`) locally in under
 Every release artifact is built exclusively in GitHub Actions (`release.yml`) — never on a developer laptop — and signed with **Cosign keyless OIDC** (recorded in the public Sigstore Rekor transparency log) alongside a **CycloneDX SBOM**:
 
 ```bash
-VERSION=0.1.0-beta.3
+VERSION=0.1.0
 
 # 1. Verify keyless OIDC Cosign signatures on the container images
 cosign verify "ghcr.io/simault/simault:${VERSION}" \
@@ -63,7 +63,7 @@ What this starts automatically:
 2. **`simault`** — hardened API + Explicit CSFLE engine in production security mode + database-per-tenant isolation (`127.0.0.1:8080`, isolated management on `127.0.0.1:9090`).
 3. **`admin-ui`** — multi-tenant Admin UI (`127.0.0.1:3000`).
 
-> **Non-FIPS 140-3 Notice:** The Simault Core (OSS) quickstart uses **MongoDB Community Server 8.0** (`mongo:8.0`) and standard non-FIPS Temurin JRE container images, so `vault.crypto.fips=true` is not supported in this local stack. See [`docs/crypto-inventory.md`](https://github.com/simault/simault/blob/main/docs/crypto-inventory.md) for cryptography details.
+> **Non-FIPS 140-3 Notice:** The Simault Core quickstart uses **MongoDB Community Server 8.0** (`mongo:8.0`) and standard non-FIPS Temurin JRE container images, so `vault.crypto.fips=true` is not supported in this local stack. See [`docs/crypto-inventory.md`](https://github.com/simault/simault/blob/main/docs/crypto-inventory.md) for cryptography details.
 
 On first run, `quickstart.sh` creates `./.secrets/master-key.txt` (96 random bytes, mode `0600`) and `./.env` (fresh 32-byte `VAULT_ADMIN_API_KEY` and `VAULT_AUDIT_SIGNING_KEY`). Neither file is ever committed.
 
@@ -85,7 +85,7 @@ Both `./quickstart.sh` (containers and `--portable`) and `./verify-quickstart.sh
 
 ## Lane 2: Connect to Your Own Self-Managed Replica Set
 
-Simault Core (OSS) runs on **MongoDB Community Server** or any self-managed MongoDB replica set (managed cloud MongoDB Atlas URIs are not supported in `vault.edition=core`).
+Simault Core runs on **MongoDB Community Server** or any self-managed MongoDB replica set (managed cloud MongoDB Atlas URIs are not supported in `vault.edition=core`).
 
 1. Run a replica set (MongoDB 4.2 or later; three members for high availability) that the Simault container can reach.
 2. Create a Simault database user with **`readWriteAnyDatabase`**, so Simault can create a database per tenant (`default`, then `<tenantId>` for each named tenant) alongside `simault_system` and `encryption.__keyVault`.
@@ -142,5 +142,5 @@ This build installs fresh only. If a quickstart from an earlier build left data 
 
 ## Licensing & Third-Party Acknowledgments
 
-- **Simault Core (OSS) License (`Apache-2.0`):** Simault Core (server, Admin UI, CLI, Helm chart, quickstart, and client SDKs) is open-source software licensed under the [Apache License, Version 2.0](../LICENSE).
+- **Simault Core License (`MITNC-1.0`):** Simault Core (server, Admin UI, CLI, Helm chart, quickstart, and client SDKs) is source-available software licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE) (`LicenseRef-MITNC-1.0`).
 - **MongoDB®:** The default local container uses **MongoDB Community Server 8.0** (`mongo:8.0`), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.
