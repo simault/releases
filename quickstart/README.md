@@ -5,13 +5,13 @@ Run **Simault Core** (`MITNC-1.0`, `vault.edition=core`) locally in under 2 minu
 | Control | Enforced Default in Quickstart |
 | :--- | :--- |
 | **Edition & Mode** | `VAULT_EDITION=core` (`MITNC-1.0`) + `VAULT_ENVIRONMENT=production` (strict key, replica-set & emulator checks) |
-| **Multi-Tenant Isolation** | **Database-per-tenant**: every tenant gets its own MongoDB database named after its `tenantId` (the default tenant's is `default`) holding `secrets`, `allowed_apps`, `access_policies`, ...; the control plane and every tenant's audit trail (`auth_events`) live in the system database `simault_system`, which holds no tenant's data |
+| **Multi-Tenant Isolation** | **Database-per-tenant**: every tenant gets its own MongoDB database named `simault_t_<tenantId>` (`-` written as `_`; the default tenant's is `simault_t_default`) holding `secrets`, `apps`, `access_policies`, ...; the control plane and every tenant's audit trail (`audit_events`) live in the system database `simault_system`, which holds no tenant's data |
 | **Local Database** | Official **MongoDB Community Server 8.0** (`mongo:8.0`, non-root UID `999:999`, single-node `rs0` replica set; **non-FIPS 140-3**) |
-| **Encryption at Rest** | Explicit **MongoDB CSFLE** (`AEAD_AES_256_CBC_HMAC_SHA_512-Random`) with one DEK per tenant in `encryption.__keyVault` (works natively on MongoDB Community — no `mongocryptd` or `crypt_shared` required) |
+| **Encryption at Rest** | Explicit **MongoDB CSFLE** (`AEAD_AES_256_CBC_HMAC_SHA_512-Random`) with one DEK per tenant in `simault_keyvault.__keyVault` (works natively on MongoDB Community — no `mongocryptd` or `crypt_shared` required) |
 | **FIPS 140-3 Support** | **Not included in Simault Core quickstart** (`mongo:8.0` and standard Temurin JRE images do not include FIPS 140-3 validated modules) |
 | **Master Key** | Auto-generated fresh per-machine **96-byte `0600` local key** (`key-custody=platform-secret`, never shipped in binaries) |
-| **Token Binding & E2E Sealing** | `VAULT_AUTH_TOKEN_BINDING=required` (`X25519MLKEM768` / `X25519` / `ECDH-P256` + `X-AGENT-PROOF` + `AES-256-GCM` sealed secrets) |
-| **Authorization** | `VAULT_POLICY_DEFAULT_ALLOW=false` (default-deny ABAC policies) |
+| **Token Binding & E2E Sealing** | Always on, no setting (`X25519MLKEM768` / `X25519` / `ECDH-P256` + `X-AGENT-PROOF` + `AES-256-GCM` sealed secrets) |
+| **Authorization** | Always default-deny, no setting: an app reads nothing until an ABAC policy allows it |
 | **Tamper-Evident Audit Trail** | Auto-generated 32-byte `VAULT_AUDIT_SIGNING_KEY` (HMAC-SHA256 hash chain) |
 | **Management Isolation** | `/actuator/**` served strictly on `127.0.0.1:9090`, never on port `8080` |
 | **Container Hardening** | `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, non-root UID |
@@ -88,7 +88,7 @@ Both `./quickstart.sh` (containers and `--portable`) and `./verify-quickstart.sh
 Simault Core runs on **MongoDB Community Server** or any self-managed MongoDB replica set (managed cloud MongoDB Atlas URIs are not supported in `vault.edition=core`).
 
 1. Run a replica set (MongoDB 4.2 or later; three members for high availability) that the Simault container can reach.
-2. Create a Simault database user with **`readWriteAnyDatabase`**, so Simault can create a database per tenant (`default`, then `<tenantId>` for each named tenant) alongside `simault_system` and `encryption.__keyVault`.
+2. Create a Simault database user with **`readWriteAnyDatabase`**, so Simault can create a database per tenant (`simault_t_default`, then `simault_t_<tenantId>` for each named tenant) alongside `simault_system` and `simault_keyvault`.
 3. Launch Simault:
    ```bash
    ./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?replicaSet=<name>&authSource=admin"
@@ -111,7 +111,7 @@ This verifies:
 - Management port isolation (`9090` UP, `8080` refuses `/actuator/health`)
 - Admin UI health (`/healthz`)
 - Client-side CSFLE encryption, mandatory token binding (`st2.` + `X25519` + `X-AGENT-PROOF`), default-deny ABAC, and E2E `AES-256-GCM` secret sealing
-- **Database-per-tenant isolation:** creates a named tenant, checks its own MongoDB database (`<tenantId>`) holds `secrets` and `allowed_apps` but no audit events, the default tenant's data is in `default`, the system database `simault_system` holds no tenant's data, its audit event is in `simault_system.auth_events`, and its secret is stored as CSFLE `Binary(6)`
+- **Database-per-tenant isolation:** creates a named tenant, checks its own MongoDB database (`simault_t_<tenantId>`) holds `secrets` and `apps` but no audit events, the default tenant's data is in `simault_t_default`, the system database `simault_system` holds no tenant's data, its audit event is in `simault_system.audit_events`, and its secret is stored as CSFLE `Binary(6)`
 - HMAC-SHA256 hash-chained audit trail integrity (`intact: true`)
 
 Pass `--keep-demo-app` to leave the demo tenant and app in MongoDB so you can inspect them yourself:
@@ -122,7 +122,7 @@ Pass `--keep-demo-app` to leave the demo tenant and app in MongoDB so you can in
 ### Open the Admin UI
 1. Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 2. Copy `VAULT_ADMIN_API_KEY` from `./.env` and sign in.
-3. Create named tenants under **Tenants** — each one immediately gets its own dedicated MongoDB database named `<tenantId>` and its own CSFLE data encryption key.
+3. Create named tenants under **Tenants** — each one immediately gets its own dedicated MongoDB database named `simault_t_<tenantId>` and its own CSFLE data encryption key.
 
 ---
 
