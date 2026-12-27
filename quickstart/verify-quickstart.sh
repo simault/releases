@@ -5,7 +5,7 @@
 #   1. Management port isolation (9090 UP, 8080 refuses /actuator/health)
 #   2. Admin UI health (/healthz)
 #   3. CSFLE-encrypted app registration + secret storage
-#   4. Mandatory token binding (VAULT_AUTH_TOKEN_BINDING=required) + default-deny ABAC
+#   4. Mandatory token binding (always on) + default-deny ABAC
 #   5. (When `simault` CLI is available) Full Ed25519 + X25519 bound st2. token,
 #      E2E AES-256-GCM sealed secret decryption via `simault run`, and `simault doctor`
 #   6. Database-per-tenant isolation: creates a named tenant, stores a CSFLE secret inside

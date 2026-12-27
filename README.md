@@ -37,14 +37,30 @@ See **[quickstart/README.md](quickstart/README.md)** for full self-managed Mongo
 | **GitHub Releases (Portable Bundles, CLI, SBOM, Checksums)** | [github.com/simault/releases/releases](https://github.com/simault/releases/releases) |
 | **Signed Multi-Arch Server Image (`amd64` + `arm64`)** | `ghcr.io/simault/simault:<version>` |
 | **Signed Multi-Arch Admin UI Image (~10 MB `scratch`)** | `ghcr.io/simault/simault-admin-ui:<version>` |
-| **Signed Multi-Arch CLI / Proxy Sidecar Image (`amd64` + `arm64`)** | `ghcr.io/simault/simault-cli:<version>` |
+| **CLI and `simault proxy`** | `simault-cli-<version>-<os>-<arch>.tar.gz` in [GitHub Releases](https://github.com/simault/releases/releases) |
 | **Signed OCI Helm Chart (`edition: core`)** | `oci://ghcr.io/simault/charts/simault` |
+
+---
+
+## 📋 What `v0.1.0` Includes
+
+`v0.1.0` (20 December 2026) is the current public release. **It has not had an independent security review**: read the known gaps in [SECURITY.MD](SECURITY.MD) before you protect production secrets with it.
+
+| In `v0.1.0` | Built since, in the next release |
+| :--- | :--- |
+| A key pair per agent; every token bound to the agent's key | MCP gateway with a policy per tool |
+| `simault proxy`: the agent never holds the real key | Short-lived database logins |
+| Default-deny policies, human approval (CIBA) | AWS, Google Cloud, Azure and GitHub credentials |
+| WAG, token exchange, ID-JAG, MCP sign-in, DPoP | SSH and TLS certificates |
+| Hash-chained audit trail, tenant webhooks | A kill switch per feature, SSF/CAEP events |
+
+The next release has no date yet.
 
 ---
 
 ## 🛡️ Verify Before You Run
 
-Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and continuously hardened by a 5-stage Deep Checks pipeline (Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
+Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and tested with an on-demand Deep Checks pipeline (Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
 
 ```bash
 VERSION=0.1.0
@@ -63,6 +79,6 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed "ghcr.io/simault/simault:$
 ## 🔒 Security & Licensing
 
 - **Security vulnerability disclosure:** See [SECURITY.MD](SECURITY.MD).
-- **Beta feedback & bug reports:** Open an issue in [simault/releases/issues](https://github.com/simault/releases/issues).
+- **Feedback and bug reports:** Open an issue in [simault/releases/issues](https://github.com/simault/releases/issues).
 - **License:** [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`; **Simault Core**: server, Admin UI, CLI, Helm chart, quickstart, and client SDKs).
 - **Third-Party Licensing Notice:** The default local quickstart uses **MongoDB Community Server 8.0** (`mongo:8.0`, non-FIPS 140-3), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.
