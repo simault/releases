@@ -23,7 +23,7 @@ Run **Simault Core** (`BUSL-1.1`, `vault.edition=core`) locally in under 2 minut
 Every release artifact is built exclusively in GitHub Actions (`release.yml`) — never on a developer laptop — and signed with **Cosign keyless OIDC** (recorded in the public Sigstore Rekor transparency log) alongside a **CycloneDX SBOM**:
 
 ```bash
-VERSION=1.0.1
+VERSION=1.0.2
 
 # 1. Verify keyless OIDC Cosign signatures on the container images (cosign 3 or later)
 cosign verify "ghcr.io/simault/simault:${VERSION}" \

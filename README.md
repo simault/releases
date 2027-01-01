@@ -2,7 +2,7 @@
 
 **Let AI agents work without giving them your keys.** Simault gives every agent its own identity, adds credentials on the way so the agent never holds them, asks a person to approve risky actions, and ends an agent's access when you say so. It runs on your own servers, next to the identity provider you already have.
 
-This repository is where you get **Simault Core**: releases, signed images, the command-line tool and the quickstart. The current release is **`v1.0.1`** (1 January 2027).
+This repository is where you get **Simault Core**: releases, signed images, the command-line tool and the quickstart. The current release is **`v1.0.2`** (1 January 2027).
 
 [Release page](https://github.com/simault/releases/releases/latest) · [Website](https://www.simault.com) · [Security policy](SECURITY.MD) · [Report a problem](https://github.com/simault/releases/issues)
 
@@ -22,9 +22,9 @@ cd simault-quickstart/quickstart
 
 Then open the Admin UI at `http://127.0.0.1:3000`.
 
-You can also download `simault-quickstart-1.0.1.tar.gz` from the release page.
+You can also download `simault-quickstart-1.0.2.tar.gz` from the release page.
 
-> **If you have `v1.0.0`:** its quickstart stops with "container is unhealthy", although the server is running. Use `v1.0.1`. There are no breaking changes, and stored data stays as it is.
+> **If you have `v1.0.0`:** its quickstart stops with "container is unhealthy", although the server is running. Use `v1.0.2`. There are no breaking changes, and stored data stays as it is.
 
 To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDatabase`):
 
@@ -35,6 +35,11 @@ To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDa
 Ports, the setup without containers and clean-up are in [quickstart/README.md](quickstart/README.md). The quickstart is not FIPS 140-3 validated.
 
 ---
+
+## What's new in `v1.0.2`
+
+- The webhook that adds the proxy to pods finds the public proxy image by itself. In `v1.0.1` it needs `--proxy-image=ghcr.io/simault/proxy:1.0.1`.
+- The server, the Admin UI and the SDKs work as in `v1.0.1`.
 
 ## What's new in `v1.0.1`
 
@@ -63,13 +68,13 @@ Ports, the setup without containers and clean-up are in [quickstart/README.md](q
 
 | What | Where |
 | :--- | :--- |
-| Server image (amd64, arm64) | `ghcr.io/simault/simault:1.0.1` |
-| Admin UI image (amd64, arm64) | `ghcr.io/simault/simault-admin-ui:1.0.1` |
-| Helm chart | `oci://ghcr.io/simault/charts/simault` (version `1.0.1`) |
-| Command-line tool, with `simault proxy` and `simault mcp-gateway` | `simault-cli-1.0.1-<os>-<arch>.tar.gz` on the [release page](https://github.com/simault/releases/releases/tag/v1.0.1) |
-| Portable bundle, without containers | `simault-1.0.1-<os>-<arch>.tar.gz` on the release page |
-| Node.js SDK | `npm install https://github.com/simault/releases/releases/download/v1.0.1/simault-sdk-1.0.1.tgz` |
-| Python SDK | `pip install https://github.com/simault/releases/releases/download/v1.0.1/simault-1.0.1-py3-none-any.whl` |
+| Server image (amd64, arm64) | `ghcr.io/simault/simault:1.0.2` |
+| Admin UI image (amd64, arm64) | `ghcr.io/simault/simault-admin-ui:1.0.2` |
+| Helm chart | `oci://ghcr.io/simault/charts/simault` (version `1.0.2`) |
+| Command-line tool, with `simault proxy` and `simault mcp-gateway` | `simault-cli-1.0.2-<os>-<arch>.tar.gz` on the [release page](https://github.com/simault/releases/releases/tag/v1.0.2) |
+| Portable bundle, without containers | `simault-1.0.2-<os>-<arch>.tar.gz` on the release page |
+| Node.js SDK | `npm install https://github.com/simault/releases/releases/download/v1.0.2/simault-sdk-1.0.2.tgz` |
+| Python SDK | `pip install https://github.com/simault/releases/releases/download/v1.0.2/simault-1.0.2-py3-none-any.whl` |
 
 The SDKs aren't on npm or PyPI yet.
 
@@ -77,12 +82,12 @@ The SDKs aren't on npm or PyPI yet.
 
 | What | Image | Repository |
 | :--- | :--- | :--- |
-| Command-line tool | `ghcr.io/simault/cli:1.0.1` | [cli](https://github.com/simault/cli) |
-| Proxy that runs beside an agent | `ghcr.io/simault/proxy:1.0.1` | [proxy](https://github.com/simault/proxy) |
-| Webhook that adds the proxy to pods | `ghcr.io/simault/webhook:1.0.1` | [webhook](https://github.com/simault/webhook) |
-| MCP gateway | `ghcr.io/simault/mcp-gateway:1.0.1` | [mcp-gateway](https://github.com/simault/mcp-gateway) |
-| Kubernetes secrets provider | `ghcr.io/simault/k8s-provider:1.0.1` | [k8s-provider](https://github.com/simault/k8s-provider) |
-| SSH relay | `ghcr.io/simault/ssh-relay:1.0.1` | [ssh-relay](https://github.com/simault/ssh-relay) |
+| Command-line tool | `ghcr.io/simault/cli:1.0.2` | [cli](https://github.com/simault/cli) |
+| Proxy that runs beside an agent | `ghcr.io/simault/proxy:1.0.2` | [proxy](https://github.com/simault/proxy) |
+| Webhook that adds the proxy to pods | `ghcr.io/simault/webhook:1.0.2` | [webhook](https://github.com/simault/webhook) |
+| MCP gateway | `ghcr.io/simault/mcp-gateway:1.0.2` | [mcp-gateway](https://github.com/simault/mcp-gateway) |
+| Kubernetes secrets provider | `ghcr.io/simault/k8s-provider:1.0.2` | [k8s-provider](https://github.com/simault/k8s-provider) |
+| SSH relay | `ghcr.io/simault/ssh-relay:1.0.2` | [ssh-relay](https://github.com/simault/ssh-relay) |
 
 ---
 
@@ -91,7 +96,7 @@ The SDKs aren't on npm or PyPI yet.
 Images, the chart and the checksum file are signed in GitHub Actions. You need **cosign 3 or later**: older versions answer "no signatures found".
 
 ```bash
-VERSION=1.0.1
+VERSION=1.0.2
 ID='https://github.com/simault/simault/.github/workflows/release.yml@.*'
 ISSUER='https://token.actions.githubusercontent.com'
 
