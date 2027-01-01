@@ -71,7 +71,18 @@ Ports, the setup without containers and clean-up are in [quickstart/README.md](q
 | Node.js SDK | `npm install https://github.com/simault/releases/releases/download/v1.0.1/simault-sdk-1.0.1.tgz` |
 | Python SDK | `pip install https://github.com/simault/releases/releases/download/v1.0.1/simault-1.0.1-py3-none-any.whl` |
 
-The separate `simault-cli`, `-proxy`, `-webhook`, `-mcp-gateway`, `-k8s-provider` and `-ssh-relay` images can't be pulled publicly yet. Use the command-line tool for the proxy and the MCP gateway. The SDKs aren't on npm or PyPI yet.
+The SDKs aren't on npm or PyPI yet.
+
+**Agent images** (amd64, arm64), each in its own repository:
+
+| What | Image | Repository |
+| :--- | :--- | :--- |
+| Command-line tool | `ghcr.io/simault/cli:1.0.1` | [cli](https://github.com/simault/cli) |
+| Proxy that runs beside an agent | `ghcr.io/simault/proxy:1.0.1` | [proxy](https://github.com/simault/proxy) |
+| Webhook that adds the proxy to pods | `ghcr.io/simault/webhook:1.0.1` | [webhook](https://github.com/simault/webhook) |
+| MCP gateway | `ghcr.io/simault/mcp-gateway:1.0.1` | [mcp-gateway](https://github.com/simault/mcp-gateway) |
+| Kubernetes secrets provider | `ghcr.io/simault/k8s-provider:1.0.1` | [k8s-provider](https://github.com/simault/k8s-provider) |
+| SSH relay | `ghcr.io/simault/ssh-relay:1.0.1` | [ssh-relay](https://github.com/simault/ssh-relay) |
 
 ---
 
@@ -87,6 +98,11 @@ ISSUER='https://token.actions.githubusercontent.com'
 # An image
 cosign verify "ghcr.io/simault/simault:${VERSION}" \
   --certificate-identity-regexp="$ID" --certificate-oidc-issuer="$ISSUER"
+
+# An agent image: signed by the workflow that publishes it
+cosign verify "ghcr.io/simault/proxy:${VERSION}" \
+  --certificate-identity-regexp='^https://github.com/simault/releases/.github/workflows/publish-image.yml@' \
+  --certificate-oidc-issuer="$ISSUER"
 
 # Downloaded files
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
