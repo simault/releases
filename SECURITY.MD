@@ -126,15 +126,15 @@ The following are generally considered out of scope for security reports:
 
 ## 📦 Supported Versions
 
-Security fixes go into the next release. Earlier releases are not patched.
+Security fixes go into the next release. Earlier releases are not patched, and only the latest release can be downloaded.
 
 | Version | Supported | Notes |
 | :--- | :--- | :--- |
 | `1.1.0` | ✅ | Latest public Simault Core release |
 | `1.0.2` | ❌ | Superseded by `1.1.0` |
-| `1.0.1` | ❌ | Superseded by `1.0.2` |
-| `1.0.0` | ❌ | Superseded by `1.0.1` |
-| `0.1.0` | ❌ | Superseded by `1.0.0` |
+| `1.0.1` | ❌ | Superseded by `1.1.0` |
+| `1.0.0` | ❌ | Superseded by `1.1.0` |
+| `0.1.0` | ❌ | Superseded by `1.1.0` |
 | `0.1.0-beta.*` | ❌ | Retired beta builds (superseded by `1.1.0`) |
 
 ---

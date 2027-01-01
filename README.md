@@ -1,6 +1,6 @@
 # Simault® Core: public releases and quickstart
 
-**Let AI agents work without giving them your keys.** Simault gives every agent its own identity, adds credentials on the way so the agent never holds them, asks a person to approve risky actions, and ends an agent's access when you say so. It runs on your own servers, next to the identity provider you already have.
+**Let AI agents work without giving them your keys.** Simault gives every AI agent its own identity, adds credentials on the way so the agent never holds them, asks a person to approve risky actions, and ends an agent's access when you say so. It runs on your own servers, next to the identity provider you already have.
 
 This repository is where you get **Simault Core**: releases, signed images, the command-line tool and the quickstart. The current release is **`v1.1.0`** (1 January 2027).
 
@@ -24,7 +24,7 @@ Then open the Admin UI at `http://127.0.0.1:3000`.
 
 You can also download `simault-quickstart-1.1.0.tar.gz` from the release page.
 
-> **If you have `v1.0.0`:** its quickstart stops with "container is unhealthy", although the server is running. Use `v1.1.0`. There are no breaking changes, and stored data stays as it is.
+> Only the latest release can be downloaded. If you have an earlier one, please upgrade: releases since `v1.0.0` have no breaking changes, and stored data stays as it is.
 
 To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDatabase`). It must use TLS. If its certificate comes from a private CA, add `--mongodb-ca ca.crt`:
 
@@ -42,14 +42,10 @@ Ports, the setup without containers and clean-up are in [quickstart/README.md](q
 - **The quickstart works with your own MongoDB and a private CA** (`--mongodb-ca ca.crt`). A MongoDB on another machine needs `tls=true` in its address. The earlier example left that out; the script now tells you, and shows why the server stopped.
 - There are no breaking changes, and stored data stays as it is.
 
-## What's new in `v1.0.2`
-
-- The webhook that adds the proxy to pods finds the public proxy image by itself. In `v1.0.1` it needs `--proxy-image=ghcr.io/simault/proxy:1.0.1`.
-- The server, the Admin UI and the SDKs work as in `v1.0.1`.
-
-## What's new in `v1.0.1`
+## Fixed since `v1.0.0`
 
 - The quickstart starts again, and Docker and Podman no longer report a healthy server as unhealthy.
+- The webhook that adds the proxy to pods finds the public proxy image by itself.
 - A failed DNS lookup can be retried at once.
 
 ## What's new in `v1.0.0`
@@ -123,6 +119,20 @@ cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
 # Known vulnerabilities
 trivy image --severity HIGH,CRITICAL --ignore-unfixed "ghcr.io/simault/simault:${VERSION}"
 ```
+
+---
+
+## About Simault
+
+Simault gives every AI agent its own identity, adds credentials on the way so the agent never holds them, asks a person to approve risky actions, and ends an agent's access when you say so. It runs on your own servers, next to the identity provider you already have.
+
+| | |
+| :--- | :--- |
+| **Get it** | [Latest release](https://github.com/simault/releases/releases/latest) · [Quickstart](https://github.com/simault/releases#quickstart) · [Demos](https://github.com/simault/demos) · [Website](https://www.simault.com) |
+| **Needs** | MongoDB 9.0. Without containers, also Java 25.0.4 or later |
+| **Licence** | Simault Core is source-available under the Business Source License 1.1 (`BUSL-1.1`). The client SDKs are `MIT` |
+| **Security** | No independent security review yet. Known gaps and how to report a problem: [security policy](https://github.com/simault/releases/blob/main/SECURITY.MD) |
+| **Contact** | [hello@simault.com](mailto:hello@simault.com) |
 
 ---
 
