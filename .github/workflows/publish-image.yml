@@ -1,0 +1,64 @@
+# Publishes one Simault image from the public repository that calls this, as ghcr.io/simault/<repository name>.
+# The release there holds the image that was built, scanned and signed for Simault Core. This checks that signature, pushes
+# the image unchanged (same digest), signs it, and makes sure that anyone can pull it.
+name: Publish image
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version without the v; empty for the release that started the workflow
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Check, push and sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WANTED: ${{ inputs.version || github.event.release.tag_name }}
+    steps:
+      - name: Get the release's files
+        run: |
+          version="${WANTED#v}" name="${GITHUB_REPOSITORY#*/}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a version: $version"; exit 1; }
+          { echo "VERSION=$version"; echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}"; echo "BASE=simault-${name}-${version}-image"; } >> "$GITHUB_ENV"
+          gh release download "v${version}" --repo "$GITHUB_REPOSITORY" --dir files
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Check that Simault's build made these files
+        working-directory: files
+        run: |
+          cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+            --certificate-identity-regexp='^https://github\.com/simault/simault/\.github/workflows/publish-agent-images\.yml@refs/(heads/main|tags/v[0-9A-Za-z.-]+)$' \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+          # The names hold the image's name and version, so one image's files can't pass as another's
+          for file in "${BASE}.oci.tar" "${BASE}.digest"; do
+            grep -F "  ${file}" SHA256SUMS.txt | sha256sum -c --strict -
+          done
+          echo "DIGEST=$(cat "${BASE}.digest")" >> "$GITHUB_ENV"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the image
+        run: |
+          now="$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${VERSION}" 2>/dev/null || true)"
+          [[ -z "$now" || "$now" == "$DIGEST" ]] || { echo "::error::${IMAGE}:${VERSION} exists and is ${now}"; exit 1; }
+          tags=("$VERSION"); [[ "$VERSION" == *-* ]] || tags+=("${VERSION%.*}")
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests "oci-archive:files/${BASE}.oci.tar" "docker://${IMAGE}:${tag}"
+          done
+      - name: Sign it
+        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+      - name: Pull it without signing in, as anyone would
+        run: |
+          got="$(DOCKER_CONFIG="$(mktemp -d)" skopeo inspect --no-creds --format '{{.Digest}}' "docker://${IMAGE}:${VERSION}")"
+          [[ "$got" == "$DIGEST" ]] || { echo "::error::${IMAGE}:${VERSION} is ${got:-not public}, expected ${DIGEST}"; exit 1; }
+          echo "${IMAGE}:${VERSION} is public: ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
