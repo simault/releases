@@ -3,7 +3,7 @@
 # Usage:
 #   ./quickstart.sh                                  # Local launch: spins up MongoDB Community 9.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Community 9.0 RS (non-FIPS 140-3)
-#   ./quickstart.sh --mongodb-uri "mongodb://..."    # Your own self-managed replica set (needs readWriteAnyDatabase)
+#   ./quickstart.sh --mongodb-uri "mongodb://..."    # Your own self-managed replica set (needs readWriteAnyDatabase and TLS)
 #   ./quickstart.sh --config /path/to/simault.conf   # Use custom port configuration file
 #
 # Ports are configured in ./simault.conf (or via environment variables):
@@ -26,7 +26,7 @@
 
 services:
   simault:
-    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-1.0.2}}
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-1.1.0}}
     user: "${SIMAULT_CONTAINER_USER:-10001:0}"
     read_only: true
     security_opt:
@@ -43,6 +43,8 @@ services:
       - "127.0.0.1:${SIMAULT_MANAGEMENT_PORT:-9090}:${SIMAULT_MANAGEMENT_PORT:-9090}"
     volumes:
       - ./.secrets/master-key.txt:/etc/simault/master-key:ro
+      # Empty unless quickstart.sh was given --mongodb-ca
+      - ./.secrets/mongodb-ca.crt:/etc/simault/mongodb-ca.crt:ro
     environment:
       SERVER_PORT: "${SIMAULT_PORT:-8080}"
       VAULT_EDITION: core
@@ -52,6 +54,7 @@ services:
       VAULT_SECURITY_MASTER_KEY_PATH: /etc/simault/master-key
       VAULT_SECURITY_MASTER_KEY_CHECKS: strict
       VAULT_MONGODB_URI: ${VAULT_MONGODB_URI:?Set VAULT_MONGODB_URI via ./quickstart.sh}
+      VAULT_MONGODB_TLS_CA_FILE: "${SIMAULT_MONGODB_CA_MOUNT:-}"
       VAULT_MONGODB_DATABASE_PREFIX: ${VAULT_MONGODB_DATABASE_PREFIX:-simault}
       VAULT_MONGODB_SYSTEM_DATABASE: ${VAULT_MONGODB_SYSTEM_DATABASE:-simault_system}
       VAULT_MONGODB_DEFAULT_TENANT_DATABASE: ${VAULT_MONGODB_DEFAULT_TENANT_DATABASE:-simault_t_default}
@@ -76,7 +79,7 @@ services:
       - simault-net
 
   admin-ui:
-    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-1.0.2}}
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-1.1.0}}
     user: "10001:0"
     read_only: true
     security_opt:

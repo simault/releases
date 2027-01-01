@@ -2,7 +2,7 @@
 
 Simault is a secrets service, so its own security posture matters more than most. This document describes the controls that exist today, the gaps we know about, and how to report a vulnerability.
 
-Latest release: `v1.0.2`. Simault has not yet had an independent security review. Review the gaps listed below before using it to protect production secrets.
+Latest release: `v1.1.0`. Simault has not yet had an independent security review. Review the gaps listed below before using it to protect production secrets.
 
 ## 🛡️ Security Architecture
 
@@ -130,11 +130,12 @@ Security fixes go into the next release. Earlier releases are not patched.
 
 | Version | Supported | Notes |
 | :--- | :--- | :--- |
-| `1.0.2` | ✅ | Latest public Simault Core release |
+| `1.1.0` | ✅ | Latest public Simault Core release |
+| `1.0.2` | ❌ | Superseded by `1.1.0` |
 | `1.0.1` | ❌ | Superseded by `1.0.2` |
 | `1.0.0` | ❌ | Superseded by `1.0.1` |
 | `0.1.0` | ❌ | Superseded by `1.0.0` |
-| `0.1.0-beta.*` | ❌ | Retired beta builds (superseded by `1.0.2`) |
+| `0.1.0-beta.*` | ❌ | Retired beta builds (superseded by `1.1.0`) |
 
 ---
 

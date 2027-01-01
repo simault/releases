@@ -31,8 +31,9 @@ MODE="docker"
 LOCAL_MONGO="false"
 EXPLICIT_LOCAL_MONGO="false"
 MONGODB_URI=""
+MONGODB_CA=""
 ACTION="up"
-SIMAULT_VERSION="${SIMAULT_VERSION:-1.0.2}"
+SIMAULT_VERSION="${SIMAULT_VERSION:-1.1.0}"
 
 usage() {
   cat <<'EOF'
@@ -42,14 +43,17 @@ Usage:
   ./quickstart.sh                                      Local launch with a MongoDB Community 9.0 RS container (non-FIPS 140-3)
   ./quickstart.sh --local-mongo                        Explicitly launch with a MongoDB Community 9.0 RS (non-FIPS 140-3)
   ./quickstart.sh --mongodb-uri "<mongodb://...>"      Start with your own self-managed replica set
-                                                       (DB user must have readWriteAnyDatabase for per-tenant DBs)
+                                                       (DB user must have readWriteAnyDatabase for per-tenant DBs;
+                                                       not on this machine: the URI needs tls=true)
   ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without containers, using the local simault.jar + Go binaries
   ./quickstart.sh --down                               Stop the running quickstart services
   ./quickstart.sh --reset                              Stop services and wipe ./.secrets, ./.env, and local DB volume
 
 Options:
   --config <file>             Port/server config file (default: ./simault.conf, or env SIMAULT_CONFIG_FILE)
-  --version <ver>             Release tag to run (default: 1.0.2, or env SIMAULT_VERSION)
+  --mongodb-ca <file>         With --mongodb-uri: the CA certificate (PEM) of a MongoDB whose certificate comes from
+                              a private CA. Kept in ./.secrets for later starts
+  --version <ver>             Release tag to run (default: 1.1.0, or env SIMAULT_VERSION)
   -h, --help                  Show this help
 EOF
 }
@@ -59,6 +63,11 @@ while [[ $# -gt 0 ]]; do
     --mongodb-uri)
       [[ $# -ge 2 ]] || { echo "error: --mongodb-uri requires a value" >&2; exit 2; }
       MONGODB_URI="$2"
+      shift 2
+      ;;
+    --mongodb-ca)
+      [[ $# -ge 2 ]] || { echo "error: --mongodb-ca requires a file" >&2; exit 2; }
+      MONGODB_CA="$2"
       shift 2
       ;;
     --local-mongo)
@@ -362,6 +371,16 @@ local_mongo_uri() {
 }
 
 # Validate MongoDB selection
+if [[ -n "${MONGODB_CA}" && -z "${MONGODB_URI}" ]]; then
+  echo "error: --mongodb-ca goes with --mongodb-uri" >&2
+  exit 2
+fi
+if [[ -n "${MONGODB_CA}" ]] && ! grep -q -e '-----BEGIN CERTIFICATE-----' "${MONGODB_CA}" 2>/dev/null; then
+  echo "error: --mongodb-ca ${MONGODB_CA}: no such file, or it holds no PEM certificate" >&2
+  exit 2
+fi
+KEEP_MONGODB_CA="false"
+[[ -n "${MONGODB_URI}" ]] || KEEP_MONGODB_CA="true"
 if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
   echo "error: --local-mongo runs MongoDB in a container. For --portable, pass --mongodb-uri \"mongodb://...\" (your own self-managed replica set)." >&2
   exit 2
@@ -410,6 +429,41 @@ if [[ "${MONGODB_URI}" == *.mongodb.net* ]]; then
   echo "         a self-managed MongoDB replica set and refuses MongoDB Atlas in production mode." >&2
 fi
 
+# Simault runs in production mode, which refuses an unencrypted connection to a MongoDB on another machine. Say so here,
+# and not in the log of a container that stopped. Sets URI_LOOPBACK to true if every host is this machine, and URI_TLS.
+inspect_mongodb_uri() {
+  local rest="${MONGODB_URI#*://}" hosts host query=""
+  [[ "${rest}" == *\?* ]] && query="$(printf '%s' "${rest#*\?}" | tr '[:upper:]' '[:lower:]')"
+  hosts="${rest%%[/?]*}"
+  hosts="${hosts##*@}"
+  URI_TLS="false"
+  if [[ "${MONGODB_URI}" == mongodb+srv://* || "&${query}&" == *"&tls=true&"* || "&${query}&" == *"&ssl=true&"* ]]; then
+    URI_TLS="true"
+  fi
+  URI_LOOPBACK="true"
+  while IFS= read -r host; do
+    case "${host}" in
+      localhost|localhost:*|127.*|"[::1]"|"[::1]:"*) ;;
+      *) URI_LOOPBACK="false" ;;
+    esac
+  done < <(printf '%s\n' "${hosts}" | tr ',' '\n')
+}
+if [[ "${LOCAL_MONGO}" != "true" ]]; then
+  inspect_mongodb_uri
+  if [[ "${URI_LOOPBACK}" == "true" && "${MODE}" == "docker" && "${MONGODB_URI}" != mongodb+srv://* ]]; then
+    echo "error: inside Simault's container, localhost is the container itself. Give --mongodb-uri an address it can reach," >&2
+    echo "       such as host.docker.internal (Docker Desktop) or host.containers.internal (Podman), with tls=true;" >&2
+    echo "       use --portable; or leave --mongodb-uri out to have MongoDB started for you." >&2
+    exit 2
+  fi
+  if [[ "${URI_LOOPBACK}" != "true" && "${URI_TLS}" != "true" ]]; then
+    echo "error: a MongoDB on another machine needs TLS. Turn it on there, and add tls=true to --mongodb-uri" >&2
+    echo "       (for example ...:27017/?tls=true&replicaSet=rs0). If its certificate comes from a private CA," >&2
+    echo "       also give that CA's certificate: --mongodb-ca ca.crt" >&2
+    exit 2
+  fi
+fi
+
 # Prepare secrets directory with strict permissions (never committed)
 umask 077
 mkdir -p "${SECRETS_DIR}" "${PID_DIR}"
@@ -425,11 +479,22 @@ if [[ ! -f "${MASTER_KEY_FILE}" ]]; then
   fi
 fi
 
+# Always there, as the container mounts it; empty unless MongoDB's certificate comes from a private CA
+MONGODB_CA_FILE="${SECRETS_DIR}/mongodb-ca.crt"
+if [[ -n "${MONGODB_CA}" ]]; then
+  [[ "${MONGODB_CA}" -ef "${MONGODB_CA_FILE}" ]] || cat "${MONGODB_CA}" > "${MONGODB_CA_FILE}"
+elif [[ "${KEEP_MONGODB_CA}" != "true" || "${LOCAL_MONGO}" == "true" || ! -f "${MONGODB_CA_FILE}" ]]; then
+  : > "${MONGODB_CA_FILE}"
+fi
+MONGODB_CA_IN_USE="false"
+[[ ! -s "${MONGODB_CA_FILE}" ]] || MONGODB_CA_IN_USE="true"
+
 # Keep strict mode permissions (0600 or 0400) compatible with non-root container UID
 HOST_UID="$(id -u)"
 if [[ "${HOST_UID}" == "0" ]]; then
   chown 10001:0 "${MASTER_KEY_FILE}"
   chmod 0400 "${MASTER_KEY_FILE}"
+  chown 10001:0 "${MONGODB_CA_FILE}"
   CONTAINER_USER="10001:0"
 else
   chmod 0600 "${MASTER_KEY_FILE}"
@@ -482,6 +547,9 @@ validate_no_newlines "VAULT_AUTH_AUDIENCE" "${AUTH_AUDIENCE}"
   echo "SIMAULT_MONGO_PASSWORD=${MONGO_PASSWORD}"
   echo "SIMAULT_MONGO_REPLICA_KEY=${MONGO_REPLICA_KEY}"
   echo "VAULT_MONGODB_URI=${MONGODB_URI}"
+  if [[ "${MONGODB_CA_IN_USE}" == "true" ]]; then
+    echo "SIMAULT_MONGODB_CA_MOUNT=/etc/simault/mongodb-ca.crt"
+  fi
   echo "VAULT_MONGODB_DATABASE_PREFIX=${VAULT_MONGODB_DATABASE_PREFIX:-simault}"
   echo "VAULT_MONGODB_SYSTEM_DATABASE=${PRIMARY_DB}"
   echo "VAULT_MONGODB_DEFAULT_TENANT_DATABASE=${VAULT_MONGODB_DEFAULT_TENANT_DATABASE:-simault_t_default}"
@@ -533,18 +601,20 @@ if [[ "${MODE}" == "docker" ]]; then
     fi
   fi
   echo "Starting Simault (${SIMAULT_IMAGE:-${SIMAULT_VERSION}}) and Admin UI in production security + database-per-tenant mode..."
+  STARTED="true"
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
     # Simault lives in MongoDB's network namespace, which is new each time that container restarts
-    compose_cmd up -d --force-recreate simault admin-ui
+    compose_cmd up -d --force-recreate simault admin-ui || STARTED="false"
   else
-    compose_cmd up -d simault admin-ui
+    compose_cmd up -d simault admin-ui || STARTED="false"
   fi
-  if ! wait_for_ready "http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health/readiness" "Simault" 60; then
+  # A server that stopped at once fails "up" already: its log says why
+  if [[ "${STARTED}" != "true" ]] || ! wait_for_ready "http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health/readiness" "Simault" 60; then
     echo "--- Recent Simault logs ---" >&2
     compose_cmd logs --tail 60 simault >&2 || true
     echo "" >&2
     if [[ "${LOCAL_MONGO}" != "true" ]]; then
-      echo "Hint for your own replica set: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create a database per tenant, <prefix>_t_<tenantId>, alongside its key vault and '${PRIMARY_DB}'), and Simault must be able to reach the cluster." >&2
+      echo "Hint for your own replica set: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create a database per tenant, <prefix>_t_<tenantId>, alongside its key vault and '${PRIMARY_DB}'), and Simault must be able to reach the cluster. If MongoDB's certificate comes from a private CA, also give --mongodb-ca ca.crt." >&2
     fi
     exit 1
   fi
@@ -573,6 +643,9 @@ else
     export VAULT_SECURITY_KEY_CUSTODY=platform-secret
     export VAULT_SECURITY_MASTER_KEY_PATH="${MASTER_KEY_FILE}"
     export VAULT_SECURITY_MASTER_KEY_CHECKS=strict
+    if [[ "${MONGODB_CA_IN_USE}" == "true" ]]; then
+      export VAULT_MONGODB_TLS_CA_FILE="${MONGODB_CA_FILE}"
+    fi
     export SERVER_PORT="${SIMAULT_PORT}"
     export SERVER_ADDRESS="${SIMAULT_BIND_HOST}"
     export MANAGEMENT_SERVER_PORT="${SIMAULT_MANAGEMENT_PORT}"
