@@ -7,10 +7,10 @@
 # token binding, default-deny ABAC, isolated port 9090).
 #
 # Modes:
-#   ./quickstart.sh                                     Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
-#   ./quickstart.sh --local-mongo                       Explicit local MongoDB Community 8.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh                                     Local launch: spins up MongoDB Community 9.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh --local-mongo                       Explicit local MongoDB Community 9.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --mongodb-uri "mongodb://..."       Containers + your own self-managed replica set
-#   ./quickstart.sh --portable --mongodb-uri "..."      No containers: portable bundle (Java 21 + Go bins)
+#   ./quickstart.sh --portable --mongodb-uri "..."      No containers: portable bundle (Java 25 + Go bins)
 #
 # Docker or Podman: the first one running, or SIMAULT_CONTAINER_ENGINE=docker|podman.
 # Simault Core targets MongoDB Community or any self-managed MongoDB replica set.
@@ -32,24 +32,24 @@ LOCAL_MONGO="false"
 EXPLICIT_LOCAL_MONGO="false"
 MONGODB_URI=""
 ACTION="up"
-SIMAULT_VERSION="${SIMAULT_VERSION:-0.1.0}"
+SIMAULT_VERSION="${SIMAULT_VERSION:-1.0.0}"
 
 usage() {
   cat <<'EOF'
 Simault Quickstart (Database-per-Tenant + Full Production Security)
 
 Usage:
-  ./quickstart.sh                                      Local launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
-  ./quickstart.sh --local-mongo                        Explicitly launch with Docker MongoDB Community 8.0 RS (non-FIPS 140-3)
+  ./quickstart.sh                                      Local launch with a MongoDB Community 9.0 RS container (non-FIPS 140-3)
+  ./quickstart.sh --local-mongo                        Explicitly launch with a MongoDB Community 9.0 RS (non-FIPS 140-3)
   ./quickstart.sh --mongodb-uri "<mongodb://...>"      Start with your own self-managed replica set
                                                        (DB user must have readWriteAnyDatabase for per-tenant DBs)
-  ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without Docker using local simault.jar + Go binaries
+  ./quickstart.sh --portable --mongodb-uri "<uri>"     Start without containers, using the local simault.jar + Go binaries
   ./quickstart.sh --down                               Stop the running quickstart services
   ./quickstart.sh --reset                              Stop services and wipe ./.secrets, ./.env, and local DB volume
 
 Options:
   --config <file>             Port/server config file (default: ./simault.conf, or env SIMAULT_CONFIG_FILE)
-  --version <ver>             Release tag to run (default: 0.1.0, or env SIMAULT_VERSION)
+  --version <ver>             Release tag to run (default: 1.0.0, or env SIMAULT_VERSION)
   -h, --help                  Show this help
 EOF
 }
@@ -149,6 +149,10 @@ read_env_key() {
     fi
   done < "${file}"
   return 0
+}
+
+read_env_key_if_present() {
+  [[ ! -f "${ENV_FILE}" ]] || read_env_key "${ENV_FILE}" "$1"
 }
 
 # Safely load and export KEY=VALUE pairs from .env without shell evaluation
@@ -251,15 +255,20 @@ container_engine() {
 
 compose_cmd() {
   local engine
+  local files=(-f "${SCRIPT_DIR}/docker-compose.yml")
+  # With the local MongoDB, Simault reaches it on loopback (docker-compose.local-mongo.yml says why)
+  if [[ "$(read_env_key "${ENV_FILE}" "SIMAULT_LOCAL_MONGO")" == "true" ]]; then
+    files+=(-f "${SCRIPT_DIR}/docker-compose.local-mongo.yml")
+  fi
   engine="$(container_engine)"
   if [[ "${engine}" == "podman" ]]; then
-    podman compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    podman compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   elif [[ "${engine}" == "docker" ]] && docker compose version >/dev/null 2>&1; then
-    docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    docker compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   elif [[ "${engine}" == "docker" ]] && command -v docker-compose >/dev/null 2>&1; then
-    docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    docker-compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   else
-    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 21)." >&2
+    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 25)." >&2
     exit 1
   fi
 }
@@ -334,6 +343,24 @@ if [[ "${ACTION}" == "reset" ]]; then
   exit 0
 fi
 
+rand_hex32() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+# The local MongoDB's sign-in, kept across restarts: its data volume knows only the first password
+MONGO_PASSWORD="$(read_env_key_if_present SIMAULT_MONGO_PASSWORD)"
+MONGO_REPLICA_KEY="$(read_env_key_if_present SIMAULT_MONGO_REPLICA_KEY)"
+MONGO_PASSWORD="${MONGO_PASSWORD:-$(rand_hex32)}"
+MONGO_REPLICA_KEY="${MONGO_REPLICA_KEY:-$(rand_hex32)}"
+
+local_mongo_uri() {
+  printf 'mongodb://simault:%s@127.0.0.1:%s/?replicaSet=rs0&authSource=admin' "${MONGO_PASSWORD}" "${SIMAULT_MONGO_PORT}"
+}
+
 # Validate MongoDB selection
 if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" && "${MODE}" == "portable" ]]; then
   echo "error: --local-mongo runs MongoDB in a container. For --portable, pass --mongodb-uri \"mongodb://...\" (your own self-managed replica set)." >&2
@@ -342,7 +369,7 @@ fi
 
 if [[ "${EXPLICIT_LOCAL_MONGO}" == "true" ]]; then
   LOCAL_MONGO="true"
-  MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
+  MONGODB_URI="$(local_mongo_uri)"
 elif [[ -z "${MONGODB_URI}" ]]; then
   if [[ -f "${ENV_FILE}" ]]; then
     # Reuse previously configured URI from .env
@@ -351,7 +378,7 @@ elif [[ -z "${MONGODB_URI}" ]]; then
     if [[ "${PREV_LOCAL}" == "true" || "${MONGODB_URI}" == mongodb://mongodb:* ]]; then
       LOCAL_MONGO="true"
       # Always align local MongoDB URI with the active SIMAULT_MONGO_PORT from simault.conf
-      MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
+      MONGODB_URI="$(local_mongo_uri)"
     fi
   fi
   if [[ -z "${MONGODB_URI}" ]]; then
@@ -359,10 +386,10 @@ elif [[ -z "${MONGODB_URI}" ]]; then
       echo "error: --portable requires --mongodb-uri \"mongodb://...\" (or run ./quickstart.sh with Docker or Podman for local MongoDB Community)." >&2
       exit 2
     fi
-    # Default local launch: spin up local MongoDB Community 8.0 replica set container (non-FIPS 140-3)
+    # Default local launch: spin up local MongoDB Community 9.0 replica set container (non-FIPS 140-3)
     LOCAL_MONGO="true"
-    MONGODB_URI="mongodb://mongodb:${SIMAULT_MONGO_PORT}/?replicaSet=rs0"
-    echo "No --mongodb-uri provided: launching local MongoDB Community 8.0 replica set container on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)."
+    MONGODB_URI="$(local_mongo_uri)"
+    echo "No --mongodb-uri provided: launching local MongoDB Community 9.0 replica set container on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)."
   fi
 fi
 
@@ -409,14 +436,6 @@ else
   CONTAINER_USER="${HOST_UID}:0"
 fi
 
-rand_hex32() {
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -hex 32
-  else
-    od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
-  fi
-}
-
 # Preserve existing generated keys across restarts if present
 EXISTING_ADMIN_KEY=""
 EXISTING_AUDIT_KEY=""
@@ -460,6 +479,8 @@ validate_no_newlines "VAULT_AUTH_AUDIENCE" "${AUTH_AUDIENCE}"
   echo "SIMAULT_MANAGEMENT_PORT=${SIMAULT_MANAGEMENT_PORT}"
   echo "SIMAULT_ADMIN_UI_PORT=${SIMAULT_ADMIN_UI_PORT}"
   echo "SIMAULT_MONGO_PORT=${SIMAULT_MONGO_PORT}"
+  echo "SIMAULT_MONGO_PASSWORD=${MONGO_PASSWORD}"
+  echo "SIMAULT_MONGO_REPLICA_KEY=${MONGO_REPLICA_KEY}"
   echo "VAULT_MONGODB_URI=${MONGODB_URI}"
   echo "VAULT_MONGODB_DATABASE_PREFIX=${VAULT_MONGODB_DATABASE_PREFIX:-simault}"
   echo "VAULT_MONGODB_SYSTEM_DATABASE=${PRIMARY_DB}"
@@ -488,16 +509,18 @@ wait_for_ready() {
 
 if [[ "${MODE}" == "docker" ]]; then
   if [[ -z "$(container_engine)" ]]; then
-    echo "error: neither Docker nor Podman is running (start Docker Desktop, OrbStack, Colima or 'podman machine start', or use --portable with Java 21)." >&2
+    echo "error: neither Docker nor Podman is running (start Docker Desktop, OrbStack, Colima or 'podman machine start', or use --portable with Java 25)." >&2
     exit 1
   fi
   if [[ "${LOCAL_MONGO}" == "true" ]]; then
-    echo "Starting local MongoDB Community 8.0 replica set on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)..."
+    echo "Starting local MongoDB Community 9.0 replica set on port ${SIMAULT_MONGO_PORT} (non-FIPS 140-3)..."
     compose_cmd --profile local-mongo up -d mongodb
     echo "Waiting for MongoDB replica set rs0 to elect primary..."
     MONGO_READY="false"
     for _ in $(seq 1 45); do
-      if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "try { rs.status(); if (rs.hello().isWritablePrimary) quit(0); const c = rs.conf(); if (c.members.length === 1 && c.members[0].host !== 'mongodb:${SIMAULT_MONGO_PORT}') { c.members[0].host = 'mongodb:${SIMAULT_MONGO_PORT}'; rs.reconfig(c, {force: true}); } quit(1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:${SIMAULT_MONGO_PORT}'}]}); quit(1); }" >/dev/null 2>&1; then
+      # shellcheck disable=SC2016 # expanded inside the container
+      if compose_cmd --profile local-mongo exec -T mongodb \
+          sh -c 'mongosh --quiet --port "$SIMAULT_MONGO_PORT" --eval "$SIMAULT_MONGO_SETUP"' >/dev/null 2>&1; then
         MONGO_READY="true"
         break
       fi
@@ -510,20 +533,29 @@ if [[ "${MODE}" == "docker" ]]; then
     fi
   fi
   echo "Starting Simault (${SIMAULT_IMAGE:-${SIMAULT_VERSION}}) and Admin UI in production security + database-per-tenant mode..."
-  compose_cmd up -d simault admin-ui
+  if [[ "${LOCAL_MONGO}" == "true" ]]; then
+    # Simault lives in MongoDB's network namespace, which is new each time that container restarts
+    compose_cmd up -d --force-recreate simault admin-ui
+  else
+    compose_cmd up -d simault admin-ui
+  fi
   if ! wait_for_ready "http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health/readiness" "Simault" 60; then
     echo "--- Recent Simault logs ---" >&2
     compose_cmd logs --tail 60 simault >&2 || true
     echo "" >&2
     if [[ "${LOCAL_MONGO}" != "true" ]]; then
-      echo "Hint for your own replica set: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create per-tenant <tenantId> databases alongside 'encryption' and '${PRIMARY_DB}'), and Simault must be able to reach the cluster." >&2
+      echo "Hint for your own replica set: database-per-tenant requires a DB user with readWriteAnyDatabase (so Simault can create a database per tenant, <prefix>_t_<tenantId>, alongside its key vault and '${PRIMARY_DB}'), and Simault must be able to reach the cluster." >&2
     fi
     exit 1
   fi
   wait_for_ready "http://${PROBE_HOST}:${SIMAULT_ADMIN_UI_PORT}/healthz" "Admin UI" 30
 else
-  # Portable mode: run simault.jar (Java 21) + bin/simault-admin-ui directly
-  command -v java >/dev/null 2>&1 || { echo "error: Java 21 is required for --portable mode." >&2; exit 1; }
+  # Portable mode: run simault.jar (Java 25) + bin/simault-admin-ui directly
+  java_version="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.version = \([0-9.]*\).*/\1/p')"
+  if [[ "$(printf '25.0.4\n%s\n' "${java_version}" | sort -V | head -n 1)" != "25.0.4" ]]; then
+    echo "error: Java 25.0.4 or later is required for --portable mode (found: ${java_version:-none})." >&2
+    exit 1
+  fi
   JAR_PATH="${SCRIPT_DIR}/simault.jar"
   ADMIN_UI_BIN="${SCRIPT_DIR}/bin/simault-admin-ui"
   [[ -f "${JAR_PATH}" ]] || { echo "error: ${JAR_PATH} not found. Run from an extracted portable release bundle." >&2; exit 1; }
@@ -532,7 +564,7 @@ else
   stop_portable
   mkdir -p "${SECRETS_DIR}/logs"
 
-  echo "Starting Simault (portable Java 21) in production security + database-per-tenant mode..."
+  echo "Starting Simault (portable Java 25) in production security + database-per-tenant mode..."
   (
     load_env_file "${ENV_FILE}"
     export VAULT_EDITION=core
@@ -559,8 +591,10 @@ else
   echo "Starting Admin UI (portable static Go binary)..."
   (
     export PORT="${SIMAULT_ADMIN_UI_PORT}"
-    export HOSTNAME="${SIMAULT_BIND_HOST}"
+    export SIMAULT_ADMIN_UI_BIND_HOST="${SIMAULT_BIND_HOST}"
     export SIMAULT_BACKEND_URL="http://${PROBE_HOST}:${SIMAULT_PORT}"
+    # Both run on this machine, so what goes to one of its own addresses never leaves it.
+    export SIMAULT_ALLOW_INSECURE_BACKEND_HTTP="true"
     export SIMAULT_MULTI_TENANT="${SIMAULT_MULTI_TENANT:-true}"
     nohup "${ADMIN_UI_BIN}" > "${SECRETS_DIR}/logs/admin-ui.log" 2>&1 &
     echo $! > "${PID_DIR}/admin-ui.pid"
@@ -570,7 +604,7 @@ fi
 
 MONGO_SUMMARY="External MongoDB (${PRIMARY_DB})"
 if [[ "${LOCAL_MONGO}" == "true" ]]; then
-  MONGO_SUMMARY="Local MongoDB Community 8.0 RS (127.0.0.1:${SIMAULT_MONGO_PORT}, container: mongodb, non-FIPS 140-3)"
+  MONGO_SUMMARY="Local MongoDB Community 9.0 RS (127.0.0.1:${SIMAULT_MONGO_PORT}, container: mongodb, non-FIPS 140-3)"
 fi
 
 cat <<EOF
@@ -583,7 +617,7 @@ Simault is UP (production security + database-per-tenant isolation)
   Management Port:  http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT}/actuator/health (isolated)
   MongoDB:          ${MONGO_SUMMARY}
   Config File:      ${CONFIG_FILE}
-  Tenant Databases: <tenantId> (unprefixed collections)
+  Tenant Databases: ${VAULT_MONGODB_DATABASE_PREFIX:-simault}_t_<tenantId>
   Master Key:       ${MASTER_KEY_FILE} (96 bytes, strict mode)
   Admin API Key:    stored in ${ENV_FILE} (VAULT_ADMIN_API_KEY)
 

@@ -1,0 +1,26 @@
+# Used by quickstart.sh together with docker-compose.yml when it starts MongoDB itself (the default).
+#
+# Simault runs in production mode, which refuses an unencrypted MongoDB connection except on loopback. Here Simault
+# shares MongoDB's network namespace, so the connection stays on 127.0.0.1 and never crosses a network. That is why
+# MongoDB publishes Simault's ports and answers to the name "simault" for the Admin UI.
+# Needs Docker Compose 2.24.4 or later (for !reset).
+
+services:
+  simault:
+    network_mode: "service:mongodb"
+    networks: !reset []
+    ports: !reset []
+    depends_on:
+      mongodb:
+        condition: service_healthy
+        restart: true
+
+  mongodb:
+    profiles: !reset []
+    ports:
+      - "${SIMAULT_BIND_HOST:-127.0.0.1}:${SIMAULT_PORT:-8080}:${SIMAULT_PORT:-8080}"
+      - "127.0.0.1:${SIMAULT_MANAGEMENT_PORT:-9090}:${SIMAULT_MANAGEMENT_PORT:-9090}"
+    networks:
+      simault-net:
+        aliases:
+          - simault

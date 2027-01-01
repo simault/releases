@@ -9,7 +9,7 @@
 #   5. (When `simault` CLI is available) Full Ed25519 + X25519 bound st2. token,
 #      E2E AES-256-GCM sealed secret decryption via `simault run`, and `simault doctor`
 #   6. Database-per-tenant isolation: creates a named tenant, stores a CSFLE secret inside
-#      its dedicated MongoDB database (<tenantId>) with clean unprefixed collections,
+#      its dedicated MongoDB database (<prefix>_t_<tenantId>) with clean unprefixed collections,
 #      verifies cross-tenant admin rejection, and (in local MongoDB mode) directly
 #      verifies MongoDB edition/version, dedicated tenant database, Binary(6) ciphertext,
 #      and absence of legacy t_<tenantId>__* collections in the primary database
@@ -201,15 +201,20 @@ container_engine() {
 
 compose_cmd() {
   local engine
+  local files=(-f "${SCRIPT_DIR}/docker-compose.yml")
+  # With the local MongoDB, Simault reaches it on loopback (docker-compose.local-mongo.yml says why)
+  if [[ "$(read_env_key "${ENV_FILE}" "SIMAULT_LOCAL_MONGO")" == "true" ]]; then
+    files+=(-f "${SCRIPT_DIR}/docker-compose.local-mongo.yml")
+  fi
   engine="$(container_engine)"
   if [[ "${engine}" == "podman" ]]; then
-    podman compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    podman compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   elif [[ "${engine}" == "docker" ]] && docker compose version >/dev/null 2>&1; then
-    docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    docker compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   elif [[ "${engine}" == "docker" ]] && command -v docker-compose >/dev/null 2>&1; then
-    docker-compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" "$@"
+    docker-compose "${files[@]}" --env-file "${ENV_FILE}" "$@"
   else
-    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 21)." >&2
+    echo "error: a running Docker or Podman with Compose is required (or use --portable with Java 25)." >&2
     exit 1
   fi
 }
@@ -389,8 +394,15 @@ CROSS_CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/api/admin/apps
 pass "Tenant admin key isolated from operator routes (HTTP ${CROSS_CODE})"
 
 if [[ "${LOCAL_MONGO}" == "true" && -n "$(container_engine)" ]]; then
+  # Without the password MongoDB must answer nothing: the Admin UI shares its network
+  if compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" \
+      --eval "db.adminCommand({ listDatabases: 1 })" >/dev/null 2>&1; then
+    fail "Local MongoDB answers without a password"
+  fi
+  pass "Local MongoDB refuses a client without the password"
   # Verify local MongoDB edition/version, dedicated per-tenant DB, unprefixed collections, and Binary(6) CSFLE
   MONGO_CHECK="$(compose_cmd --profile local-mongo exec -T mongodb mongosh --quiet --port "${SIMAULT_MONGO_PORT}" --eval "
+    db.getSiblingDB('admin').auth('simault', process.env.SIMAULT_MONGO_PASSWORD);
     const info = db.adminCommand({ buildInfo: 1 });
     const edition = (Array.isArray(info.modules) && info.modules.includes('enterprise')) ? 'Enterprise' : 'Community';
     const dbs = db.adminCommand({ listDatabases: 1, nameOnly: true }).databases.map(d => d.name);

@@ -1,19 +1,20 @@
 # Hardened Simault Core Quickstart Stack (Production Security + Database-per-Tenant)
 #
 # Usage:
-#   ./quickstart.sh                                  # Local launch: spins up MongoDB Community 8.0 RS (non-FIPS 140-3)
-#   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Community 8.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh                                  # Local launch: spins up MongoDB Community 9.0 RS (non-FIPS 140-3)
+#   ./quickstart.sh --local-mongo                    # Explicit local MongoDB Community 9.0 RS (non-FIPS 140-3)
 #   ./quickstart.sh --mongodb-uri "mongodb://..."    # Your own self-managed replica set (needs readWriteAnyDatabase)
 #   ./quickstart.sh --config /path/to/simault.conf   # Use custom port configuration file
 #
 # Ports are configured in ./simault.conf (or via environment variables):
 #   SIMAULT_PORT            (default: 8080)  - Simault API server port
 #   SIMAULT_MANAGEMENT_PORT (default: 9090)  - Isolated management / actuator port (127.0.0.1 only)
+#   VAULT_METRICS_SCRAPE_TOKEN (optional)    - The provider's metrics scrape token (32+ characters); unset = no metrics
 #   SIMAULT_ADMIN_UI_PORT   (default: 3000)  - Admin UI port
 #   SIMAULT_MONGO_PORT      (default: 27017) - Local MongoDB Community port (ignored with --mongodb-uri)
 #
 # Security & Tenancy defaults enforced:
-#   - VAULT_EDITION=core (Simault Core, MITNC-1.0, local master keys + MongoDB Community)
+#   - VAULT_EDITION=core (Simault Core, BUSL-1.1, local master keys + MongoDB Community)
 #   - VAULT_ENVIRONMENT=production (strict master-key, replica-set, and 32+ char key checks)
 #   - Database-per-tenant isolation: every tenant gets its own MongoDB database (<prefix>_t_default / <prefix>_t_<tenantId>)
 #     holding insert-only versioned collections (secrets, apps, access_policies, ...); the control
@@ -25,7 +26,7 @@
 
 services:
   simault:
-    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-0.1.0}}
+    image: ${SIMAULT_IMAGE:-ghcr.io/simault/simault:${SIMAULT_VERSION:-1.0.0}}
     user: "${SIMAULT_CONTAINER_USER:-10001:0}"
     read_only: true
     security_opt:
@@ -33,8 +34,9 @@ services:
     cap_drop:
       - ALL
     tmpfs:
-      # JNA extracts libmongocrypt into /tmp and dlopen()s it; Docker tmpfs defaults to noexec unless exec is set.
-      - /tmp:size=64m,exec,nosuid,nodev
+      # Native libraries are unpacked and loaded from a directory of their own, so nothing in /tmp can be run
+      - /tmp:size=64m,noexec,nosuid,nodev
+      - /app/native:size=16m,exec,nosuid,nodev,mode=0770
       - /app/logs:size=64m,noexec,nosuid,nodev,mode=0770
     ports:
       - "${SIMAULT_BIND_HOST:-127.0.0.1}:${SIMAULT_PORT:-8080}:${SIMAULT_PORT:-8080}"
@@ -58,9 +60,14 @@ services:
       VAULT_AUDIT_SIGNING_KEY: ${VAULT_AUDIT_SIGNING_KEY:?Set VAULT_AUDIT_SIGNING_KEY via ./quickstart.sh}
       VAULT_AUTH_AUDIENCE: ${VAULT_AUTH_AUDIENCE:-http://localhost:${SIMAULT_PORT:-8080}}
       MANAGEMENT_SERVER_PORT: "${SIMAULT_MANAGEMENT_PORT:-9090}"
+      # Metrics on the management port need "Authorization: Bearer <token>"; never on the API port
+      VAULT_METRICS_SCRAPE_TOKEN: "${VAULT_METRICS_SCRAPE_TOKEN:-}"
       SIMAULT_LOG_DIR: /app/logs
+      # The image's own options, and where JNA (libmongocrypt) and zstd unpack their libraries
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Djna.tmpdir=/app/native -DZstdTempFolder=/app/native"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${SIMAULT_MANAGEMENT_PORT:-9090}/actuator/health/readiness >/dev/null"]
+      # The v1.0.0 image has no curl, so bash asks the readiness probe itself
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${SIMAULT_MANAGEMENT_PORT:-9090} && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && IFS= read -r line <&3 && [[ $$line == *' 200'* ]]"]
       interval: 5s
       timeout: 3s
       retries: 24
@@ -70,7 +77,7 @@ services:
       - simault-net
 
   admin-ui:
-    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-0.1.0}}
+    image: ${SIMAULT_ADMIN_UI_IMAGE:-ghcr.io/simault/simault-admin-ui:${SIMAULT_VERSION:-1.0.0}}
     user: "10001:0"
     read_only: true
     security_opt:
@@ -81,8 +88,10 @@ services:
       - "${SIMAULT_BIND_HOST:-127.0.0.1}:${SIMAULT_ADMIN_UI_PORT:-3000}:${SIMAULT_ADMIN_UI_PORT:-3000}"
     environment:
       PORT: "${SIMAULT_ADMIN_UI_PORT:-3000}"
-      HOSTNAME: "0.0.0.0"
+      SIMAULT_ADMIN_UI_BIND_HOST: "0.0.0.0"
       SIMAULT_BACKEND_URL: http://simault:${SIMAULT_PORT:-8080}
+      # Quickstart runs Simault over an isolated local Docker bridge without TLS.
+      SIMAULT_ALLOW_INSECURE_BACKEND_HTTP: "true"
       SIMAULT_MULTI_TENANT: ${SIMAULT_MULTI_TENANT:-true}
     depends_on:
       simault:
@@ -97,14 +106,50 @@ services:
     networks:
       - simault-net
 
-  # Local single-node MongoDB Community 8.0 replica set (started automatically for local launches).
+  # Local single-node MongoDB Community 9.0 replica set (started automatically for local launches).
   # Supports Simault Explicit CSFLE and database-per-tenant isolation out of the box (non-FIPS 140-3).
   # Runs on SIMAULT_MONGO_PORT (default 27017); not started when --mongodb-uri names your own cluster.
+  # quickstart.sh adds docker-compose.local-mongo.yml, which puts Simault on this container's loopback address.
   mongodb:
-    image: ${SIMAULT_MONGO_IMAGE:-mongo:8.0}
+    image: ${SIMAULT_MONGO_IMAGE:-mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5}
     user: "${SIMAULT_MONGO_USER:-999:999}"
     profiles: ["local-mongo"]
-    command: ["mongod", "--replSet", "rs0", "--port", "${SIMAULT_MONGO_PORT:-27017}", "--bind_ip_all"]
+    # Members of a replica set with sign-in on share a key file, which mongod wants private to its own user
+    command:
+      - bash
+      - -c
+      - >-
+        umask 077 && printf '%s' "$$SIMAULT_MONGO_REPLICA_KEY" > /tmp/replica-key &&
+        exec mongod --auth --keyFile /tmp/replica-key --replSet rs0
+        --port "$$SIMAULT_MONGO_PORT" --bind_ip_all
+    environment:
+      SIMAULT_MONGO_PORT: "${SIMAULT_MONGO_PORT:-27017}"
+      SIMAULT_MONGO_REPLICA_KEY: "${SIMAULT_MONGO_REPLICA_KEY:-}"
+      SIMAULT_MONGO_PASSWORD: "${SIMAULT_MONGO_PASSWORD:-}"
+      # Exits 0 once this node is primary and Simault's user exists. Until then each run takes the next step.
+      # MongoDB lets a local client start the replica set and create the first user, and nothing after that.
+      SIMAULT_MONGO_SETUP: |
+        const host = '127.0.0.1:' + process.env.SIMAULT_MONGO_PORT;
+        const admin = db.getSiblingDB('admin');
+        const signIn = () => {
+          try { return admin.auth('simault', process.env.SIMAULT_MONGO_PASSWORD).ok === 1; } catch (e) { return false; }
+        };
+        if (signIn()) {
+          if (db.hello().isWritablePrimary) quit(0);
+          const c = rs.conf();
+          if (c.members.length === 1 && c.members[0].host !== host) {
+            c.members[0].host = host;
+            rs.reconfig(c, { force: true });
+          }
+        } else if (db.hello().isWritablePrimary) {
+          admin.createUser({ user: 'simault', pwd: process.env.SIMAULT_MONGO_PASSWORD, roles: [
+            'readWriteAnyDatabase', 'dbAdminAnyDatabase', 'clusterMonitor', 'clusterManager'] });
+        } else {
+          try { rs.status(); } catch (e) {
+            if (e.codeName === 'NotYetInitialized') rs.initiate({ _id: 'rs0', members: [{ _id: 0, host }] });
+          }
+        }
+        quit(1);
     ports:
       - "127.0.0.1:${SIMAULT_MONGO_PORT:-27017}:${SIMAULT_MONGO_PORT:-27017}"
     security_opt:
@@ -117,7 +162,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "mongosh --quiet --port ${SIMAULT_MONGO_PORT:-27017} --eval \"try { rs.status(); if (rs.hello().isWritablePrimary) quit(0); const c = rs.conf(); if (c.members.length === 1 && c.members[0].host !== 'mongodb:${SIMAULT_MONGO_PORT:-27017}') { c.members[0].host = 'mongodb:${SIMAULT_MONGO_PORT:-27017}'; rs.reconfig(c, {force: true}); } quit(1); } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:${SIMAULT_MONGO_PORT:-27017}'}]}); quit(1); }\""
+          "mongosh --quiet --port \"$$SIMAULT_MONGO_PORT\" --eval \"$$SIMAULT_MONGO_SETUP\""
         ]
       interval: 3s
       timeout: 5s
