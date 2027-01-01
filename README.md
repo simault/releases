@@ -26,10 +26,10 @@ You can also download `simault-quickstart-1.0.2.tar.gz` from the release page.
 
 > **If you have `v1.0.0`:** its quickstart stops with "container is unhealthy", although the server is running. Use `v1.0.2`. There are no breaking changes, and stored data stays as it is.
 
-To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDatabase`):
+To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDatabase`). It must use TLS, with a certificate from a public authority:
 
 ```bash
-./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?replicaSet=<name>&authSource=admin"
+./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?tls=true&replicaSet=<name>&authSource=admin"
 ```
 
 Ports, the setup without containers and clean-up are in [quickstart/README.md](quickstart/README.md). The quickstart is not FIPS 140-3 validated.
