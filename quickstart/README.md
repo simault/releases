@@ -88,7 +88,7 @@ Both `./quickstart.sh` (containers and `--portable`) and `./verify-quickstart.sh
 Simault Core runs on **MongoDB Community Server** or any self-managed MongoDB replica set (managed cloud MongoDB Atlas URIs are not supported in `vault.edition=core`).
 
 1. Run a replica set (MongoDB 9.0; three members for high availability) that the Simault container can reach, with
-   **TLS** turned on and a certificate from a public authority. Simault refuses an unencrypted connection to another machine.
+   **TLS** turned on. Simault refuses an unencrypted connection to a MongoDB on another machine.
 2. Create a Simault database user with **`readWriteAnyDatabase`**, so Simault can create a database per tenant (`simault_t_default`, then `simault_t_<tenantId>` for each named tenant) alongside `simault_system` and `simault_keyvault`.
 3. Launch Simault:
    ```bash
@@ -99,6 +99,14 @@ For hosts **without containers** (requires Java 25.0.4 or later + portable relea
 ```bash
 ./quickstart.sh --portable --mongodb-uri "mongodb://<user>:<password>@<host1>:27017/?tls=true&replicaSet=<name>&authSource=admin"
 ```
+A MongoDB on the same machine, at `127.0.0.1`, may do without `tls=true` here.
+
+**A private CA.** If MongoDB's certificate isn't from a public authority, give your CA's certificate too. Simault then
+accepts only certificates from that CA:
+```bash
+./quickstart.sh --mongodb-uri "mongodb://...?tls=true&..." --mongodb-ca /path/to/ca.crt
+```
+It is kept in `.secrets/`, so a later `./quickstart.sh` on its own uses it again.
 
 ---
 
