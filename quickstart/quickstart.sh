@@ -32,7 +32,7 @@ LOCAL_MONGO="false"
 EXPLICIT_LOCAL_MONGO="false"
 MONGODB_URI=""
 ACTION="up"
-SIMAULT_VERSION="${SIMAULT_VERSION:-1.0.0}"
+SIMAULT_VERSION="${SIMAULT_VERSION:-1.0.1}"
 
 usage() {
   cat <<'EOF'
@@ -49,7 +49,7 @@ Usage:
 
 Options:
   --config <file>             Port/server config file (default: ./simault.conf, or env SIMAULT_CONFIG_FILE)
-  --version <ver>             Release tag to run (default: 1.0.0, or env SIMAULT_VERSION)
+  --version <ver>             Release tag to run (default: 1.0.1, or env SIMAULT_VERSION)
   -h, --help                  Show this help
 EOF
 }

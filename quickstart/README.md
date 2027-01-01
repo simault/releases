@@ -23,7 +23,7 @@ Run **Simault Core** (`BUSL-1.1`, `vault.edition=core`) locally in under 2 minut
 Every release artifact is built exclusively in GitHub Actions (`release.yml`) — never on a developer laptop — and signed with **Cosign keyless OIDC** (recorded in the public Sigstore Rekor transparency log) alongside a **CycloneDX SBOM**:
 
 ```bash
-VERSION=1.0.0
+VERSION=1.0.1
 
 # 1. Verify keyless OIDC Cosign signatures on the container images (cosign 3 or later)
 cosign verify "ghcr.io/simault/simault:${VERSION}" \
@@ -52,8 +52,6 @@ cosign verify-blob SHA256SUMS.txt \
 ## Lane 1 (Default): Local Launch with MongoDB Community 9.0 Container
 
 Works identically on **macOS (Apple Silicon / Intel)**, **Linux (`amd64` / `arm64`)**, and **Windows (Docker Desktop / WSL2)**, with **Docker or Podman** (the first one running, or set `SIMAULT_CONTAINER_ENGINE=docker|podman`) — zero external accounts or commercial database licenses required:
-
-> Use this copy, from a clone of [simault/releases](https://github.com/simault/releases). The one in `simault-quickstart-1.0.0.tar.gz` stops with "container is unhealthy": its health check needs `curl`, which the `v1.0.0` image doesn't have.
 
 ```bash
 chmod +x quickstart.sh verify-quickstart.sh
@@ -96,7 +94,7 @@ Simault Core runs on **MongoDB Community Server** or any self-managed MongoDB re
    ./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?replicaSet=<name>&authSource=admin"
    ```
 
-For hosts **without containers** (requires Java 25 + portable release bundle from [simault/releases](https://github.com/simault/releases/releases)):
+For hosts **without containers** (requires Java 25.0.4 or later + portable release bundle from [simault/releases](https://github.com/simault/releases/releases)):
 ```bash
 ./quickstart.sh --portable --mongodb-uri "mongodb://<user>:<password>@<host1>:27017/?replicaSet=<name>&authSource=admin"
 ```
