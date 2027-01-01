@@ -1,84 +1,101 @@
-# 🔐 Simault® Core — Public Releases & Quickstart
+# Simault® Core: public releases and quickstart
 
-> **Validate every agent, every session.** *Your IdP validates who started the process. Simault cryptographically validates every agent across the entire session — and never exposes a raw secret to an AI runtime.*
+**Let AI agents work without giving them your keys.** Simault gives every agent its own identity, adds credentials on the way so the agent never holds them, asks a person to approve risky actions, and ends an agent's access when you say so. It runs on your own servers, next to the identity provider you already have.
 
-This repository is the **public distribution hub** for **Simault Core** (`MITNC-1.0`, `vault.edition=core`) releases, signed container images, standalone CLI/portable bundles, and quickstart guides targeting **MongoDB Community Server 8.0** and self-managed MongoDB replica sets.
+This repository is where you get **Simault Core**: releases, signed images, the command-line tool and the quickstart. The current release is **`v1.0.0`** (1 January 2027).
+
+[Release page](https://github.com/simault/releases/releases/latest) · [Website](https://www.simault.com) · [Security policy](SECURITY.MD) · [Report a problem](https://github.com/simault/releases/issues)
 
 ---
 
-## 🚀 2-Minute Quickstart (Full Production Security)
+## Quickstart
 
-Run **Simault Core** locally with an automatic **MongoDB Community 8.0** replica set container (Docker or Podman) — or connect to your own self-managed MongoDB replica set — with **every production guardrail enabled by default** (`VAULT_EDITION=core`, `VAULT_ENVIRONMENT=production`, explicit MongoDB CSFLE with local 96-byte master-key custody, mandatory `X25519MLKEM768` / `X25519` / `ECDH-P256` token binding + `AES-256-GCM` E2E sealed secrets, default-deny ABAC, HMAC-SHA256 hash-chained audit logs, isolated port `9090`, and read-only `cap_drop: ALL` containers):
+You need Docker or Podman, with Docker Compose 2.24.4 or later. It starts Simault, the Admin UI and a local MongoDB Community 9.0.
 
 ```bash
 git clone https://github.com/simault/releases.git simault-quickstart
 cd simault-quickstart/quickstart
 
-# Option 1 (Default): Local launch with automatic MongoDB Community 8.0 replica set container (Docker or Podman)
-./quickstart.sh
-
-# Option 2: Connect to your own self-managed MongoDB replica set (DB user needs readWriteAnyDatabase)
-./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?replicaSet=<name>&authSource=admin"
-
-# Run the 60-second end-to-end security verification
-./verify-quickstart.sh
+./quickstart.sh          # start
+./verify-quickstart.sh   # check it end to end
 ```
 
-> **Non-FIPS 140-3 Notice:** The Simault Core quickstart uses **MongoDB Community Server 8.0 (`mongo:8.0`)** and standard Temurin JRE container images with full client-side Explicit CSFLE, and is **not FIPS 140-3 validated**.
+Then open the Admin UI at `http://127.0.0.1:3000`.
 
-See **[quickstart/README.md](quickstart/README.md)** for full self-managed MongoDB setup instructions, custom port configuration (`simault.conf`), Admin UI login (`http://127.0.0.1:3000`), and the no-Docker portable bundle guide.
+> **Use the clone, not `simault-quickstart-1.0.0.tar.gz`.** The quickstart in the `v1.0.0` download stops with "container is unhealthy", although the server is running: its health check needs `curl`, which the `v1.0.0` image doesn't have. The copy in this repository is fixed.
 
----
-
-## 📦 Distribution Channels (Simault Core)
-
-| Artifact | Location |
-| :--- | :--- |
-| **GitHub Releases (Portable Bundles, CLI, SBOM, Checksums)** | [github.com/simault/releases/releases](https://github.com/simault/releases/releases) |
-| **Signed Multi-Arch Server Image (`amd64` + `arm64`)** | `ghcr.io/simault/simault:<version>` |
-| **Signed Multi-Arch Admin UI Image (~10 MB `scratch`)** | `ghcr.io/simault/simault-admin-ui:<version>` |
-| **CLI and `simault proxy`** | `simault-cli-<version>-<os>-<arch>.tar.gz` in [GitHub Releases](https://github.com/simault/releases/releases) |
-| **Signed OCI Helm Chart (`edition: core`)** | `oci://ghcr.io/simault/charts/simault` |
-
----
-
-## 📋 What `v0.1.0` Includes
-
-`v0.1.0` (20 December 2026) is the current public release. **It has not had an independent security review**: read the known gaps in [SECURITY.MD](SECURITY.MD) before you protect production secrets with it.
-
-| In `v0.1.0` | Built since, in the next release |
-| :--- | :--- |
-| A key pair per agent; every token bound to the agent's key | MCP gateway with a policy per tool |
-| `simault proxy`: the agent never holds the real key | Short-lived database logins |
-| Default-deny policies, human approval (CIBA) | AWS, Google Cloud, Azure and GitHub credentials |
-| WAG, token exchange, ID-JAG, MCP sign-in, DPoP | SSH and TLS certificates |
-| Hash-chained audit trail, tenant webhooks | A kill switch per feature, SSF/CAEP events |
-
-The next release has no date yet.
-
----
-
-## 🛡️ Verify Before You Run
-
-Every image and archive is built exclusively in GitHub Actions, **Cosign keyless OIDC signed** (public Sigstore Rekor log), accompanied by a **CycloneDX SBOM**, and tested with an on-demand Deep Checks pipeline (Jazzer fuzz targets across 13 suites, Gitleaks, Semgrep, Trivy, OWASP ZAP, chaos failover, and zero-downtime Kubernetes upgrade/rollback testing).
+To use your own MongoDB 9.0 replica set (the database user needs `readWriteAnyDatabase`):
 
 ```bash
-VERSION=0.1.0
+./quickstart.sh --mongodb-uri "mongodb://<user>:<password>@<host1>:27017,<host2>:27017/?replicaSet=<name>&authSource=admin"
+```
 
-# Verify Cosign keyless signature on the container image
+Ports, the setup without containers and clean-up are in [quickstart/README.md](quickstart/README.md). The quickstart is not FIPS 140-3 validated.
+
+---
+
+## What's new in `v1.0.0`
+
+| Area | What you get |
+| :--- | :--- |
+| **MCP gateway** | Rules per tool and per argument. A person's approval covers one call, with the values they saw |
+| **Short-lived credentials** | AWS, Google Cloud, Azure, GitHub, Snowflake, Databricks, PostgreSQL, SQL Server, MongoDB, SSH and TLS certificates |
+| **Kill switches** | Turn off a feature for one tenant or everywhere |
+| **Security events** | Receive and send OpenID Shared Signals (SSF/CAEP) |
+| **Document-level rules** | Optional checks with OpenFGA or Cedar |
+| **Post-quantum cryptography** | ML-KEM key exchange and ML-DSA signatures, from Java 25 |
+| **Audit** | A tamper-evident trail, with a strict mode that refuses work it can't record |
+
+**Before you upgrade from `v0.1.0`:** `v1.0.0` needs MongoDB 9.0. The portable bundle needs Java 25.0.4 or later. The licence has changed (see below).
+
+**It has not had an independent security review.** Read the known gaps in [SECURITY.MD](SECURITY.MD) before you protect production secrets with it.
+
+---
+
+## Downloads
+
+| What | Where |
+| :--- | :--- |
+| Server image (amd64, arm64) | `ghcr.io/simault/simault:1.0.0` |
+| Admin UI image (amd64, arm64) | `ghcr.io/simault/simault-admin-ui:1.0.0` |
+| Helm chart | `oci://ghcr.io/simault/charts/simault` (version `1.0.0`) |
+| Command-line tool, with `simault proxy` and `simault mcp-gateway` | `simault-cli-1.0.0-<os>-<arch>.tar.gz` on the [release page](https://github.com/simault/releases/releases/tag/v1.0.0) |
+| Portable bundle, without containers | `simault-1.0.0-<os>-<arch>.tar.gz` on the release page |
+| Node.js SDK | `npm install https://github.com/simault/releases/releases/download/v1.0.0/simault-sdk-1.0.0.tgz` |
+| Python SDK | `pip install https://github.com/simault/releases/releases/download/v1.0.0/simault-1.0.0-py3-none-any.whl` |
+
+The separate `simault-cli`, `-proxy`, `-webhook`, `-mcp-gateway`, `-k8s-provider` and `-ssh-relay` images can't be pulled publicly yet. Use the command-line tool for the proxy and the MCP gateway. The SDKs aren't on npm or PyPI yet.
+
+---
+
+## Verify before you run
+
+Images, the chart and the checksum file are signed in GitHub Actions. You need **cosign 3 or later**: older versions answer "no signatures found".
+
+```bash
+VERSION=1.0.0
+ID='https://github.com/simault/simault/.github/workflows/release.yml@.*'
+ISSUER='https://token.actions.githubusercontent.com'
+
+# An image
 cosign verify "ghcr.io/simault/simault:${VERSION}" \
-  --certificate-identity-regexp='https://github.com/simault/simault/.github/workflows/release.yml@.*' \
-  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+  --certificate-identity-regexp="$ID" --certificate-oidc-issuer="$ISSUER"
 
-# Independently scan for CVEs (expected: 0 actionable HIGH/CRITICAL)
+# Downloaded files
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-identity-regexp="$ID" --certificate-oidc-issuer="$ISSUER"
+
+# Known vulnerabilities
 trivy image --severity HIGH,CRITICAL --ignore-unfixed "ghcr.io/simault/simault:${VERSION}"
 ```
 
 ---
 
-## 🔒 Security & Licensing
+## Licence
 
-- **Security vulnerability disclosure:** See [SECURITY.MD](SECURITY.MD).
-- **Feedback and bug reports:** Open an issue in [simault/releases/issues](https://github.com/simault/releases/issues).
-- **License:** [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`; **Simault Core**: server, Admin UI, CLI, Helm chart, quickstart, and client SDKs).
-- **Third-Party Licensing Notice:** The default local quickstart uses **MongoDB Community Server 8.0** (`mongo:8.0`, non-FIPS 140-3), licensed by MongoDB, Inc. under the [Server Side Public License (SSPL v1)](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.
+- **Simault Core `v1.0.0`** is source-available under the Business Source License 1.1 (`BUSL-1.1`). The client SDKs are `MIT`. The licence text is in each download.
+- **`v0.1.0`** was released under `MITNC-1.0`.
+- The local quickstart uses MongoDB Community Server 9.0, licensed by MongoDB, Inc. under the [Server Side Public License](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.
+
+Questions: [hello@simault.com](mailto:hello@simault.com)
