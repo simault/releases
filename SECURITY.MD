@@ -152,8 +152,9 @@ We publish our limitations because you need them to make a sound risk decision. 
 
 We value the work of security researchers and welcome responsible disclosure. If you believe you have found a vulnerability, **please do not open a public issue**. Report it to us privately, so that we can protect users before the details become known.
 
-* **Email:** hello@simault.com
-* **Subject:** `[VULN] Simault - <Short Description>`
+Use either route:
+* **GitHub:** open the [private report form](https://github.com/simault/releases/security/advisories/new). You need a GitHub account, and only you and the maintainers can see the report.
+* **Email:** hello@simault.com, with the subject `[VULN] Simault - <Short Description>`
 
 **What to include**
 * The steps needed to reproduce the issue, and the version you tested.
