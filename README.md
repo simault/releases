@@ -60,7 +60,7 @@ Ports, the setup without containers and clean-up are in [quickstart/README.md](q
 | **Post-quantum cryptography** | ML-KEM key exchange and ML-DSA signatures, from Java 25 |
 | **Audit** | A tamper-evident trail, with a strict mode that refuses work it can't record |
 
-**Before you upgrade from `v0.1.0`:** `v1.0.0` and later need MongoDB 9.0. The portable bundle needs Java 25.0.4 or later. The licence has changed (see below).
+**Before you upgrade from `v0.1.0`:** `v1.0.0` and later need MongoDB 9.0. The portable bundle needs Java 25.0.4 or later. The licence is now `BUSL-1.1`.
 
 **It has not had an independent security review.** Read the known gaps in [SECURITY.MD](SECURITY.MD) before you protect production secrets with it.
 
@@ -139,7 +139,6 @@ Simault gives every AI agent its own identity, adds credentials on the way so th
 ## Licence
 
 - **Simault Core `v1.0.0` and later** is source-available under the Business Source License 1.1 (`BUSL-1.1`). The client SDKs are `MIT`. The licence text is in each download.
-- **`v0.1.0`** was released under `MITNC-1.0`.
 - The local quickstart uses MongoDB Community Server 9.0, licensed by MongoDB, Inc. under the [Server Side Public License](https://www.mongodb.com/licensing/server-side-public-license). MongoDB® is a registered trademark of MongoDB, Inc.
 
 Questions: [hello@simault.com](mailto:hello@simault.com)
